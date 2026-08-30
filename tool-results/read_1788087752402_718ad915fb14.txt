@@ -1,0 +1,2002 @@
+     1→'use client'
+     2→
+     3→import React, { useEffect, useCallback, useRef, useState } from 'react'
+     4→import { useTheme } from 'next-themes'
+     5→import { useAppStore, calcGoalProgress, getDeadlineStatus, getMemberProgress, getLeaderboard, getDashboardStats } from '@/lib/store'
+     6→import type { Task, Goal, AppNotification, ActivityLog, User, Category, TaskChecklist, Comment, Attachment, MemberProgress as MemberProgressType, LeaderboardEntry, ReportData, GoalTemplate, TaskPriority, TaskStatus, GoalTimeframe, Notice, NoticePriority, Meeting } from '@/lib/types'
+     7→import { PRIORITY_CONFIG, STATUS_CONFIG, DEFAULT_CATEGORIES, GOAL_TEMPLATES_DATA, NOTICE_PRIORITY_CONFIG } from '@/lib/types'
+     8→import { Button } from '@/components/ui/button'
+     9→import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+    10→import { Input } from '@/components/ui/input'
+    11→import { Label } from '@/components/ui/label'
+    12→import { Textarea } from '@/components/ui/textarea'
+    13→import { Badge } from '@/components/ui/badge'
+    14→import { Progress } from '@/components/ui/progress'
+    15→import { Avatar, AvatarFallback } from '@/components/ui/avatar'
+    16→import { Checkbox } from '@/components/ui/checkbox'
+    17→import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+    18→import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+    19→import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
+    20→import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet'
+    21→import { ScrollArea } from '@/components/ui/scroll-area'
+    22→import { Separator } from '@/components/ui/separator'
+    23→import { Skeleton } from '@/components/ui/skeleton'
+    24→import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
+    25→import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
+    26→import { Switch } from '@/components/ui/switch'
+    27→import {
+    28→ LayoutDashboard, Target, ListTodo, Users, BarChart3, Activity, Bell, Search, Filter,
+    29→ Plus, Moon, Sun, LogOut, Menu, X, ChevronRight, Clock, Calendar, CheckCircle2,
+    30→ Circle, AlertTriangle, TrendingUp, Trophy, Flame, Send, Paperclip, XCircle,
+    31→ FileText, Download, RefreshCw, ArrowUpRight, UserPlus, Edit, Trash2, Eye,
+    32→ MessageSquare, Tag, Zap, ChevronDown, ChevronUp, MoreVertical, Star, Award,
+    33→ Timer, Copy, Check, PlayCircle, PauseCircle, GripVertical, CalendarDays,
+    34→ Megaphone, Code, Palette, Briefcase, StickyNote, Upload, Image, File,
+    35→ Link as LinkIcon, ExternalLink, ArrowLeft, CheckCheck, ListChecks,
+    36→ Sparkles, Rocket, Flag, LayoutGrid, ZapIcon, TargetIcon, RotateCcw, PanelLeftClose, Crown, LogIn,
+    37→ MegaphoneIcon, Video, SparkleIcon, Pencil
+    38→} from 'lucide-react'
+    39→import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+    40→import { format, formatDistanceToNow, isAfter, isBefore, addDays, differenceInDays, startOfDay, isToday, isYesterday, parseISO } from 'date-fns'
+    41→import { toast } from 'sonner'
+    42→
+    43→// ===================== API HELPERS =====================
+    44→const API = {
+    45→ get: (url: string) => fetch(url).then(r => r.json()),
+    46→ post: (url: string, body: any) => fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(r => {
+    47→  if (!r.ok) return r.json().then(d => { throw d })
+    48→  return r.json()
+    49→ }),
+    50→ put: (url: string, body: any) => fetch(url, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(r => {
+    51→  if (!r.ok) return r.json().then(d => { throw d })
+    52→  return r.json()
+    53→ }),
+    54→ del: (url: string) => fetch(url, { method: 'DELETE' }).then(r => r.json()),
+    55→}
+    56→
+    57→// ===================== LOGIN SCREEN =====================
+    58→const ROLE_LABELS: Record<string, string> = {
+    59→  MANAGER: 'Manager & Co-Founder',
+    60→  OPERATIONS_LEAD: 'Ops Lead',
+    61→  DEVELOPER: 'Developer',
+    62→}
+    63→
+    64→const roleLabel = (role: string) => ROLE_LABELS[role] || role.replace('_', ' ')
+    65→
+    66→function LoginScreen() {
+    67→ const { setCurrentUser, setUsers, users } = useAppStore()
+    68→ const [loading, setLoading] = useState(false)
+    69→ const [selectedUser, setSelectedUser] = useState<User | null>(null)
+    70→ const [password, setPassword] = useState('')
+    71→ const [loginError, setLoginError] = useState('')
+    72→
+    73→ useEffect(() => {
+    74→  API.get('/api/auth').then((data) => {
+    75→   if (Array.isArray(data) && data.length === 0) {
+    76→    // No users found - auto-seed on first visit (needed for Vercel)
+    77→    API.post('/api/seed', {}).then(() => {
+    78→     API.get('/api/auth').then(setUsers).catch(() => {})
+    79→    }).catch(() => {})
+    80→   } else {
+    81→    setUsers(data)
+    82→   }
+    83→  }).catch(() => {})
+    84→ }, [])
+    85→
+    86→ const handleSeedAndLoad = async () => {
+    87→ setLoading(true)
+    88→ try {
+    89→ await API.post('/api/seed', {})
+    90→ const usersData = await API.get('/api/auth')
+    91→ setUsers(usersData)
+    92→ toast.success('Database ready! Select your account to login.')
+    93→ } catch (e) {
+    94→ toast.error('Failed to initialize')
+    95→ }
+    96→ setLoading(false)
+    97→ }
+    98→
+    99→ const handleLogin = async () => {
+   100→ if (!selectedUser || !password.trim()) return
+   101→ setLoading(true)
+   102→ setLoginError('')
+   103→ try {
+   104→ const user = await API.post('/api/auth', { email: selectedUser.email, password: password.trim() })
+   105→ setCurrentUser(user)
+   106→ toast.success(`Welcome, ${user.name}!`)
+   107→ } catch (err) {
+   108→ const msg = (err as any)?.error || 'Login failed'
+   109→ setLoginError(msg === 'Wrong password' ? 'Wrong password! Try again.' : msg)
+   110→ }
+   111→ setLoading(false)
+   112→ }
+   113→
+   114→ const handleKeyDown = (e: React.KeyboardEvent) => {
+   115→ if (e.key === 'Enter') handleLogin()
+   116→ if (e.key === 'Escape') { setSelectedUser(null); setPassword(''); setLoginError('') }
+   117→ }
+   118→
+   119→ const roleConfig: Record<string, { icon: React.ReactNode; color: string; desc: string }> = {
+   120→ MANAGER: { icon: <Crown size={24} />, color: 'from-orange-500 to-red-500', desc: 'Co-Founder & Face of Banaras Ghumo' },
+   121→ OPERATIONS_LEAD: { icon: <Megaphone size={24} />, color: 'from-purple-500 to-pink-500', desc: 'Social media & website management' },
+   122→ DEVELOPER: { icon: <Code size={24} />, color: 'from-emerald-500 to-teal-500', desc: 'Main coder, build & ship features' },
+   123→ }
+   124→
+   125→ // Password entry screen
+   126→ if (selectedUser) {
+   127→ const cfg = roleConfig[selectedUser.role] || { icon: <Users size={24} />, color: 'from-gray-500 to-gray-600', desc: 'Team member' }
+   128→ return (
+   129→ <div className="min-h-screen bg-gradient-to-br from-slate-50 via-orange-50/30 to-amber-50/20 dark:from-slate-950 dark:via-slate-900 dark:to-slate-950 flex items-center justify-center p-4">
+   130→  <div className="w-full max-w-md">
+   131→   <div className="text-center mb-8">
+   132→    <div className="inline-flex items-center gap-3 mb-4">
+   133→     <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-orange-500 to-red-500 flex items-center justify-center text-white text-2xl font-bold shadow-lg shadow-orange-500/25">BG</div>
+   134→     <div className="text-left">
+   135→      <h1 className="text-3xl font-bold tracking-tight">Banaras Ghumo</h1>
+   136→      <p className="text-sm text-muted-foreground">Team Project Dashboard</p>
+   137→     </div>
+   138→    </div>
+   139→   </div>
+   140→   <Card className="border-border/50 shadow-xl">
+   141→    <CardContent className="p-6">
+   142→     <div className="flex items-center gap-4 mb-6">
+   143→      <button onClick={() => { setSelectedUser(null); setPassword(''); setLoginError('') }} className="p-1.5 rounded-lg hover:bg-muted transition-colors">
+   144→       <ArrowLeft size={18} />
+   145→      </button>
+   146→      <div className={`w-11 h-11 rounded-xl bg-gradient-to-br ${cfg.color} flex items-center justify-center text-white shadow-md`}>
+   147→       {cfg.icon}
+   148→      </div>
+   149→      <div>
+   150→       <h2 className="font-semibold text-lg">{selectedUser.name}</h2>
+   151→       <p className="text-xs text-muted-foreground">{roleLabel(selectedUser.role)}</p>
+   152→      </div>
+   153→     </div>
+   154→     <div className="space-y-3">
+   155→      <div className="space-y-2">
+   156→       <Label htmlFor="login-pw">Enter Password</Label>
+   157→       <div className="relative">
+   158→        <Input id="login-pw" type="password" placeholder="Your password" value={password} onChange={e => setPassword(e.target.value)} onKeyDown={handleKeyDown} disabled={loading} autoFocus className="h-12 text-base pr-10" />
+   159→        {password && <button type="button" onClick={() => setPassword('')} className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"><XCircle size={16} /></button>}
+   160→       </div>
+   161→      </div>
+   162→      {loginError && <p className="text-sm text-red-500 flex items-center gap-1.5"><AlertTriangle size={14} /> {loginError}</p>}
+   163→      <Button onClick={handleLogin} disabled={loading || !password.trim()} className="w-full h-12 text-base gap-2">
+   164→       {loading ? <><RefreshCw size={16} className="animate-spin" /> Verifying...</> : <><LogIn size={16} /> Login</>}
+   165→      </Button>
+   166→     </div>
+   167→    </CardContent>
+   168→   </Card>
+   169→   <p className="text-center text-xs text-muted-foreground mt-6">Banaras Ghumo &copy; {new Date().getFullYear()}</p>
+   170→  </div>
+   171→ </div>
+   172→ )
+   173→ }
+   174→
+   175→ // User selection screen
+   176→ return (
+   177→ <div className="min-h-screen bg-gradient-to-br from-slate-50 via-orange-50/30 to-amber-50/20 dark:from-slate-950 dark:via-slate-900 dark:to-slate-950 flex items-center justify-center p-4">
+   178→  <div className="w-full max-w-2xl">
+   179→   <div className="text-center mb-8">
+   180→    <div className="inline-flex items-center gap-3 mb-4">
+   181→     <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-orange-500 to-red-500 flex items-center justify-center text-white text-2xl font-bold shadow-lg shadow-orange-500/25">BG</div>
+   182→     <div className="text-left">
+   183→      <h1 className="text-3xl font-bold tracking-tight">Banaras Ghumo</h1>
+   184→      <p className="text-sm text-muted-foreground">Team Project Dashboard</p>
+   185→     </div>
+   186→    </div>
+   187→    <p className="text-muted-foreground">Select your account to get started</p>
+   188→   </div>
+   189→   {users.length === 0 && (
+   190→    <div className="mb-6 text-center">
+   191→     <Button onClick={handleSeedAndLoad} disabled={loading} size="lg" className="gap-2">
+   192→      <Rocket size={18} /> Initialize Database & Load Team
+   193→     </Button>
+   194→    </div>
+   195→   )}
+   196→   <div className="grid gap-4">
+   197→    {users.map(user => {
+   198→     const cfg = roleConfig[user.role] || { icon: <Users size={24} />, color: 'from-gray-500 to-gray-600', desc: 'Team member' }
+   199→     return (
+   200→      <button key={user.id} onClick={() => { setSelectedUser(user); setPassword(''); setLoginError('') }} disabled={loading} className="group relative overflow-hidden rounded-2xl border border-border bg-card p-5 text-left transition-all hover:shadow-lg hover:border-primary/20 hover:-translate-y-0.5 disabled:opacity-50">
+   201→       <div className="flex items-center gap-4">
+   202→        <div className={`w-12 h-12 rounded-xl bg-gradient-to-br ${cfg.color} flex items-center justify-center text-white shadow-md`}>{cfg.icon}</div>
+   203→        <div className="flex-1 min-w-0">
+   204→         <div className="flex items-center gap-2">
+   205→          <h3 className="font-semibold text-lg">{user.name}</h3>
+   206→          <Badge variant="secondary" className="text-xs">{roleLabel(user.role)}</Badge>
+   207→         </div>
+   208→         <p className="text-sm text-muted-foreground">{cfg.desc}</p>
+   209→        </div>
+   210→        <ChevronRight className="text-muted-foreground group-hover:text-primary transition-colors" size={20} />
+   211→       </div>
+   212→       <div className="absolute inset-0 bg-gradient-to-r from-primary/5 to-transparent opacity-0 group-hover:opacity-100 transition-opacity" />
+   213→      </button>
+   214→     )
+   215→    })}
+   216→   </div>
+   217→  </div>
+   218→ </div>
+   219→ )
+   220→}
+   221→
+   222→// ===================== HEADER =====================
+   223→function AppHeader() {
+   224→ const { currentUser, logout, notifications, unreadCount, markAllNotificationsRead, markNotificationRead, setSidebarOpen, sidebarOpen } = useAppStore()
+   225→ const { theme, setTheme } = useTheme()
+   226→ const [notifOpen, setNotifOpen] = useState(false)
+   227→ const unread = unreadCount()
+   228→
+   229→ if (!currentUser) return null
+   230→
+   231→ const isManager = currentUser.role === 'MANAGER' || currentUser.role === 'OPERATIONS_LEAD'
+   232→
+   233→ return (
+   234→ <header className="sticky top-0 z-50 w-full border-b bg-background/80 backdrop-blur-md">
+   235→ <div className="flex h-14 items-center gap-2 px-4">
+   236→ <Button variant="ghost" size="icon" onClick={() => setSidebarOpen(!sidebarOpen)}>
+   237→ <PanelLeftClose size={20} className={`hidden md:block transition-transform ${sidebarOpen ? '' : 'rotate-180'}`} />
+   238→ <Menu size={20} className="md:hidden" />
+   239→ </Button>
+   240→
+   241→ <div className="flex items-center gap-2">
+   242→ <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-orange-500 to-red-500 flex items-center justify-center text-white text-xs font-bold">BG</div>
+   243→ <span className="font-bold text-lg hidden sm:inline">Banaras Ghumo</span>
+   244→ </div>
+   245→
+   246→ <div className="flex-1" />
+   247→
+   248→ <TooltipProvider>
+   249→ <Tooltip>
+   250→ <TooltipTrigger asChild>
+   251→ <Button variant="ghost" size="icon" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>
+   252→ <Sun size={18} className="rotate-0 scale-100 transition-all dark:-rotate-90 dark:scale-0" />
+   253→ <Moon size={18} className="absolute rotate-90 scale-0 transition-all dark:rotate-0 dark:scale-100" />
+   254→ </Button>
+   255→ </TooltipTrigger>
+   256→ <TooltipContent>Toggle theme</TooltipContent>
+   257→ </Tooltip>
+   258→ </TooltipProvider>
+   259→
+   260→ <div className="relative">
+   261→ <Button variant="ghost" size="icon" onClick={() => setNotifOpen(!notifOpen)} className="relative">
+   262→ <Bell size={18} />
+   263→ {unread > 0 && (
+   264→ <span className="absolute -top-0.5 -right-0.5 w-5 h-5 rounded-full bg-red-500 text-white text-[10px] font-bold flex items-center justify-center animate-pulse">{unread}</span>
+   265→ )}
+   266→ </Button>
+   267→
+   268→ {notifOpen && (
+   269→ <div className="absolute right-0 top-12 w-80 max-h-96 rounded-lg border bg-card shadow-lg z-50">
+   270→ <div className="flex items-center justify-between p-3 border-b">
+   271→ <h4 className="font-semibold text-sm">Notifications</h4>
+   272→ {unread > 0 && (
+   273→ <Button variant="ghost" size="sm" className="text-xs h-7" onClick={() => { markAllNotificationsRead(); API.put('/api/notifications/read-all', { userId: currentUser.id }) }}>
+   274→ Mark all read
+   275→ </Button>
+   276→ )}
+   277→ </div>
+   278→ <ScrollArea className="max-h-72">
+   279→ {notifications.length === 0 ? (
+   280→ <div className="p-6 text-center text-muted-foreground text-sm">No notifications</div>
+   281→ ) : (
+   282→ notifications.slice(0, 20).map(n => (
+   283→ <div key={n.id} className={`p-3 border-b last:border-0 text-sm cursor-pointer hover:bg-muted/50 transition-colors ${!n.isRead ? 'bg-primary/5' : ''}`} onClick={() => { markNotificationRead(n.id); API.put(`/api/notifications/${n.id}`, {}) }}>
+   284→ <p className={n.isRead ? 'text-muted-foreground' : ''}>{n.message}</p>
+   285→ <p className="text-xs text-muted-foreground mt-1">{formatDistanceToNow(new Date(n.createdAt), { addSuffix: true })}</p>
+   286→ </div>
+   287→ ))
+   288→ )}
+   289→ </ScrollArea>
+   290→ </div>
+   291→ )}
+   292→ </div>
+   293→
+   294→ <DropdownMenu>
+   295→ <DropdownMenuTrigger asChild>
+   296→ <Button variant="ghost" className="gap-2">
+   297→ <Avatar className="w-7 h-7">
+   298→ <AvatarFallback className="text-xs bg-gradient-to-br from-orange-500 to-red-500 text-white">
+   299→ {currentUser.name.split(' ').map(n => n[0]).join('')}
+   300→ </AvatarFallback>
+   301→ </Avatar>
+   302→ <span className="hidden sm:inline text-sm font-medium">{currentUser.name}</span>
+   303→ </Button>
+   304→ </DropdownMenuTrigger>
+   305→ <DropdownMenuContent align="end">
+   306→ <div className="px-2 py-1.5">
+   307→ <p className="text-sm font-medium">{currentUser.name}</p>
+   308→ <p className="text-xs text-muted-foreground">{roleLabel(currentUser.role)}</p>
+   309→ </div>
+   310→ <DropdownMenuSeparator />
+   311→ <DropdownMenuItem onClick={logout} className="text-red-500">
+   312→ <LogOut size={14} className="mr-2" /> Logout
+   313→ </DropdownMenuItem>
+   314→ </DropdownMenuContent>
+   315→ </DropdownMenu>
+   316→ </div>
+   317→ </header>
+   318→ )
+   319→}
+   320→
+   321→// ===================== SIDEBAR =====================
+   322→const NAV_ITEMS = [
+   323→ { id: 'dashboard' as const, label: 'Dashboard', icon: LayoutDashboard },
+   324→ { id: 'goals' as const, label: 'Goals', icon: Target },
+   325→ { id: 'tasks' as const, label: 'Tasks', icon: ListTodo },
+   326→ { id: 'meetings' as const, label: 'Meetings', icon: Video },
+   327→ { id: 'notices' as const, label: 'Notices', icon: MegaphoneIcon },
+   328→ { id: 'team' as const, label: 'Team', icon: Users },
+   329→ { id: 'analytics' as const, label: 'Analytics', icon: BarChart3 },
+   330→ { id: 'activity' as const, label: 'Activity', icon: Activity },
+   331→]
+   332→
+   333→function AppSidebar() {
+   334→ const { currentUser, activeView, setActiveView, sidebarOpen, setSidebarOpen, selectedGoalId, setSelectedGoalId } = useAppStore()
+   335→ if (!currentUser) return null
+   336→
+   337→ const collapsed = !sidebarOpen
+   338→
+   339→ return (
+   340→ <>
+   341→ {/* Mobile overlay */}
+   342→ {sidebarOpen && (
+   343→ <div
+   344→ className="fixed inset-0 z-40 bg-black/50 md:hidden"
+   345→ onClick={() => setSidebarOpen(false)}
+   346→ />
+   347→ )}
+   348→
+   349→ {/* Mobile: fixed sliding drawer */}
+   350→ <aside
+   351→ className={[
+   352→ 'fixed top-14 left-0 z-40 h-[calc(100vh-3.5rem)] w-64 border-r bg-card/50 backdrop-blur-sm transition-transform duration-200 ease-in-out md:hidden',
+   353→ sidebarOpen ? 'translate-x-0' : '-translate-x-full',
+   354→ ].join(' ')}
+   355→ >
+   356→ <ScrollArea className="h-full py-4">
+   357→ <nav className="space-y-1 px-3">
+   358→ {NAV_ITEMS.map(item => (
+   359→ <button
+   360→ key={item.id}
+   361→ onClick={() => { setActiveView(item.id); setSelectedGoalId(null); setSidebarOpen(false) }}
+   362→ className={`w-full flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors ${activeView === item.id ? 'bg-primary text-primary-foreground shadow-sm' : 'text-muted-foreground hover:bg-accent hover:text-accent-foreground'}`}
+   363→ >
+   364→ <item.icon size={18} className="shrink-0" />
+   365→ <span>{item.label}</span>
+   366→ </button>
+   367→ ))}
+   368→ </nav>
+   369→ </ScrollArea>
+   370→ </aside>
+   371→
+   372→ {/* Desktop: inline flex child that smoothly collapses to icons-only */}
+   373→ <aside
+   374→ className={`hidden md:flex flex-col shrink-0 border-r bg-card/50 backdrop-blur-sm h-[calc(100vh-3.5rem)] transition-all duration-300 ease-in-out ${collapsed ? 'w-[4.25rem]' : 'w-64'}`}
+   375→ >
+   376→ <ScrollArea className="flex-1 py-4">
+   377→ <nav className="space-y-1 px-2">
+   378→ {NAV_ITEMS.map(item => {
+   379→ const isActive = activeView === item.id
+   380→ return (
+   381→ <Tooltip key={item.id}>
+   382→ <TooltipTrigger asChild>
+   383→ <button
+   384→ onClick={() => { setActiveView(item.id); setSelectedGoalId(null) }}
+   385→ className={`w-full flex items-center rounded-lg py-2.5 text-sm font-medium transition-colors ${collapsed ? 'justify-center px-0' : 'gap-3 px-3'} ${isActive ? 'bg-primary text-primary-foreground shadow-sm' : 'text-muted-foreground hover:bg-accent hover:text-accent-foreground'}`}
+   386→ >
+   387→ <item.icon size={18} className="shrink-0" />
+   388→ {!collapsed && <span>{item.label}</span>}
+   389→ </button>
+   390→ </TooltipTrigger>
+   391→ {collapsed && (
+   392→ <TooltipContent side="right" sideOffset={8}>
+   393→ {item.label}
+   394→ </TooltipContent>
+   395→ )}
+   396→ </Tooltip>
+   397→ )
+   398→ })}
+   399→ </nav>
+   400→ </ScrollArea>
+   401→
+   402→ {/* Collapse toggle at the bottom */}
+   403→ <div className="border-t p-2">
+   404→ <Button
+   405→ variant="ghost"
+   406→ size="icon"
+   407→ className="w-full h-9"
+   408→ onClick={() => setSidebarOpen(!sidebarOpen)}
+   409→ >
+   410→ <PanelLeftClose size={18} className={`transition-transform duration-300 ${collapsed ? 'rotate-180' : ''}`} />
+   411→ </Button>
+   412→ </div>
+   413→ </aside>
+   414→ </>
+   415→ )
+   416→}
+   417→
+   418→// ===================== OVERALL PROGRESS BAR =====================
+   419→function OverallProgressBar({ goals, tasks }: { goals: Goal[]; tasks: Task[] }) {
+   420→ const stats = getDashboardStats(goals, tasks)
+   421→ return (
+   422→ <Card className="border-2 border-primary/10">
+   423→ <CardContent className="p-6">
+   424→ <div className="flex items-center justify-between mb-3">
+   425→ <div>
+   426→ <h3 className="font-semibold">Company Overall Progress</h3>
+   427→ <p className="text-sm text-muted-foreground">{stats.completedTasks} of {stats.totalTasks} tasks completed</p>
+   428→ </div>
+   429→ <span className="text-3xl font-bold text-primary">{stats.overallProgress}%</span>
+   430→ </div>
+   431→ <Progress value={stats.overallProgress} className="h-4" />
+   432→ <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-4">
+   433→ <MiniStat icon={<Target size={14} />} label="Active Goals" value={stats.activeGoals} />
+   434→ <MiniStat icon={<CheckCircle2 size={14} />} label="Completed" value={stats.completedTasks} />
+   435→ <MiniStat icon={<PlayCircle size={14} />} label="In Progress" value={stats.inProgressTasks} />
+   436→ <MiniStat icon={<AlertTriangle size={14} />} label="Overdue" value={stats.overdueTasks} color="text-red-500" />
+   437→ </div>
+   438→ </CardContent>
+   439→ </Card>
+   440→ )
+   441→}
+   442→
+   443→function MiniStat({ icon, label, value, color }: { icon: React.ReactNode; label: string; value: number; color?: string }) {
+   444→ return (
+   445→ <div className="flex items-center gap-2 text-sm">
+   446→ <span className={color || 'text-muted-foreground'}>{icon}</span>
+   447→ <span className="text-muted-foreground">{label}:</span>
+   448→ <span className={`font-semibold ${color || ''}`}>{value}</span>
+   449→ </div>
+   450→ )
+   451→}
+   452→
+   453→// ===================== GOAL FORM =====================
+   454→function GoalForm({ onClose }: { onClose: () => void }) {
+   455→ const { currentUser, addGoal, addActivity } = useAppStore()
+   456→ const [title, setTitle] = useState('')
+   457→ const [description, setDescription] = useState('')
+   458→ const [timeframe, setTimeframe] = useState<GoalTimeframe>('WEEKLY')
+   459→ const [endDate, setEndDate] = useState('')
+   460→ const [templateId, setTemplateId] = useState('')
+   461→ const [loading, setLoading] = useState(false)
+   462→ const [templates, setTemplates] = useState<GoalTemplate[]>([])
+   463→
+   464→ useEffect(() => {
+   465→ API.get('/api/templates').then(setTemplates).catch(() => {})
+   466→ }, [])
+   467→
+   468→ const handleSubmit = async (e: React.FormEvent) => {
+   469→ e.preventDefault()
+   470→ if (!title.trim() || !currentUser) return
+   471→ setLoading(true)
+   472→ try {
+   473→ const goal = await API.post('/api/goals', {
+   474→ title, description, timeframe, endDate: endDate || null,
+   475→ createdById: currentUser.id, goalTemplateId: templateId && templateId !== '_none' ? templateId : null
+   476→ })
+   477→ addGoal(goal)
+   478→ addActivity({
+   479→ id: Date.now().toString(), action: 'GOAL_CREATED', description: `${currentUser.name} created goal: "${title}"`,
+   480→ userId: currentUser.id, goalId: goal.id, taskId: null, createdAt: new Date().toISOString(), user: currentUser
+   481→ })
+   482→ toast.success('Goal created!')
+   483→ onClose()
+   484→ } catch { toast.error('Failed to create goal') }
+   485→ setLoading(false)
+   486→ }
+   487→
+   488→ return (
+   489→ <form onSubmit={handleSubmit} className="space-y-4">
+   490→ <div className="space-y-2">
+   491→ <Label>Goal Title</Label>
+   492→ <Input placeholder="e.g., Launch V1 & Publish 30 Reels" value={title} onChange={e => setTitle(e.target.value)} required />
+   493→ </div>
+   494→ <div className="space-y-2">
+   495→ <Label>Description</Label>
+   496→ <Textarea placeholder="Describe the goal..." value={description} onChange={e => setDescription(e.target.value)} rows={3} />
+   497→ </div>
+   498→ <div className="grid grid-cols-2 gap-3">
+   499→ <div className="space-y-2">
+   500→ <Label>Timeframe</Label>
+   501→ <Select value={timeframe} onValueChange={v => setTimeframe(v as GoalTimeframe)}>
+   502→ <SelectTrigger><SelectValue /></SelectTrigger>
+   503→ <SelectContent>
+   504→ <SelectItem value="WEEKLY">Weekly</SelectItem>
+   505→ <SelectItem value="MONTHLY">1-Month</SelectItem>
+   506→ <SelectItem value="CUSTOM">Custom</SelectItem>
+   507→ </SelectContent>
+   508→ </Select>
+   509→ </div>
+   510→ <div className="space-y-2">
+   511→ <Label>End Date</Label>
+   512→ <Input type="date" value={endDate} onChange={e => setEndDate(e.target.value)} />
+   513→ </div>
+   514→ </div>
+   515→ {templates.length > 0 && (
+   516→ <div className="space-y-2">
+   517→ <Label>Quick Start from Template</Label>
+   518→ <Select value={templateId} onValueChange={setTemplateId}>
+   519→ <SelectTrigger><SelectValue placeholder="Choose a template..." /></SelectTrigger>
+   520→ <SelectContent>
+   521→ <SelectItem value="_none">No template</SelectItem>
+   522→ {templates.map(t => <SelectItem key={t.id} value={t.id}>{t.name}</SelectItem>)}
+   523→ </SelectContent>
+   524→ </Select>
+   525→ </div>
+   526→ )}
+   527→ <div className="flex gap-2 justify-end">
+   528→ <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
+   529→ <Button type="submit" disabled={loading || !title.trim()}>{loading ? 'Creating...' : 'Create Goal'}</Button>
+   530→ </div>
+   531→ </form>
+   532→ )
+   533→}
+   534→
+   535→// ===================== TASK FORM =====================
+   536→function TaskForm({ goalId, onClose }: { goalId: string; onClose: () => void }) {
+   537→ const { currentUser, users, categories, addTask, addActivity, tasks } = useAppStore()
+   538→ const [title, setTitle] = useState('')
+   539→ const [description, setDescription] = useState('')
+   540→ const [priority, setPriority] = useState<TaskPriority>('MEDIUM')
+   541→ const [weightage, setWeightage] = useState(1)
+   542→ const [deadline, setDeadline] = useState('')
+   543→ const [assigneeId, setAssigneeId] = useState('')
+   544→ const [categoryId, setCategoryId] = useState('')
+   545→ const [isRecurring, setIsRecurring] = useState(false)
+   546→ const [recurringInterval, setRecurringInterval] = useState('WEEKLY')
+   547→ const [loading, setLoading] = useState(false)
+   548→
+   549→ const teamMembers = (currentUser?.role === 'MANAGER' || currentUser?.role === 'OPERATIONS_LEAD') ? users : [currentUser!].filter(Boolean)
+   550→
+   551→ const handleSubmit = async (e: React.FormEvent) => {
+   552→ e.preventDefault()
+   553→ if (!title.trim() || !assigneeId || !currentUser) return
+   554→ setLoading(true)
+   555→ try {
+   556→ const task = await API.post('/api/tasks', {
+   557→ title, description: description || null, priority, weightage: Number(weightage),
+   558→ deadline: deadline || null, goalId, assigneeId, categoryId: categoryId && categoryId !== '_none' ? categoryId : null,
+   559→ createdById: currentUser.id, isRecurring, recurringInterval: isRecurring ? recurringInterval : null
+   560→ })
+   561→ addTask(task)
+   562→ const assignee = users.find(u => u.id === assigneeId)
+   563→ addActivity({
+   564→ id: Date.now().toString(), action: 'TASK_ASSIGNED',
+   565→ description: `${currentUser.name} assigned "${title}" → ${assignee?.name || 'Unknown'}`,
+   566→ userId: currentUser.id, goalId, taskId: task.id, createdAt: new Date().toISOString(), user: currentUser
+   567→ })
+   568→ toast.success('Task created!')
+   569→ onClose()
+   570→ } catch { toast.error('Failed to create task') }
+   571→ setLoading(false)
+   572→ }
+   573→
+   574→ return (
+   575→ <form onSubmit={handleSubmit} className="space-y-4">
+   576→ <div className="space-y-2">
+   577→ <Label>Task Title</Label>
+   578→ <Input placeholder="e.g., Design banner for reel" value={title} onChange={e => setTitle(e.target.value)} required />
+   579→ </div>
+   580→ <div className="space-y-2">
+   581→ <Label>Description</Label>
+   582→ <Textarea placeholder="Task details..." value={description} onChange={e => setDescription(e.target.value)} rows={3} />
+   583→ </div>
+   584→ <div className="grid grid-cols-2 gap-3">
+   585→ <div className="space-y-2">
+   586→ <Label>Priority</Label>
+   587→ <Select value={priority} onValueChange={v => setPriority(v as TaskPriority)}>
+   588→ <SelectTrigger><SelectValue /></SelectTrigger>
+   589→ <SelectContent>
+   590→ {Object.entries(PRIORITY_CONFIG).map(([k, v]) => (
+   591→ <SelectItem key={k} value={k}>{v.emoji} {v.label}</SelectItem>
+   592→ ))}
+   593→ </SelectContent>
+   594→ </Select>
+   595→ </div>
+   596→ <div className="space-y-2">
+   597→ <Label>Weightage</Label>
+   598→ <Select value={String(weightage)} onValueChange={v => setWeightage(Number(v))}>
+   599→ <SelectTrigger><SelectValue /></SelectTrigger>
+   600→ <SelectContent>
+   601→ <SelectItem value="1">1x (10 pts)</SelectItem>
+   602→ <SelectItem value="2">2x (20 pts)</SelectItem>
+   603→ <SelectItem value="3">3x (30 pts)</SelectItem>
+   604→ </SelectContent>
+   605→ </Select>
+   606→ </div>
+   607→ </div>
+   608→ <div className="grid grid-cols-2 gap-3">
+   609→ <div className="space-y-2">
+   610→ <Label>Assign To</Label>
+   611→ <Select value={assigneeId} onValueChange={setAssigneeId}>
+   612→ <SelectTrigger><SelectValue placeholder="Select member" /></SelectTrigger>
+   613→ <SelectContent>
+   614→ {teamMembers.map(m => <SelectItem key={m.id} value={m.id}>{m.name}</SelectItem>)}
+   615→ </SelectContent>
+   616→ </Select>
+   617→ </div>
+   618→ <div className="space-y-2">
+   619→ <Label>Deadline</Label>
+   620→ <Input type="date" value={deadline} onChange={e => setDeadline(e.target.value)} />
+   621→ </div>
+   622→ </div>
+   623→ <div className="space-y-2">
+   624→ <Label>Category</Label>
+   625→ <Select value={categoryId} onValueChange={setCategoryId}>
+   626→ <SelectTrigger><SelectValue placeholder="Select category" /></SelectTrigger>
+   627→ <SelectContent>
+   628→ <SelectItem value="_none">None</SelectItem>
+   629→ {categories.map(c => (
+   630→ <SelectItem key={c.id} value={c.id}>
+   631→ <span className="flex items-center gap-2"><span className="w-3 h-3 rounded-full" style={{ background: c.color }} />{c.name}</span>
+   632→ </SelectItem>
+   633→ ))}
+   634→ </SelectContent>
+   635→ </Select>
+   636→ </div>
+   637→ <div className="flex items-center gap-3">
+   638→ <Switch checked={isRecurring} onCheckedChange={setIsRecurring} />
+   639→ <Label>Recurring Task</Label>
+   640→ {isRecurring && (
+   641→ <Select value={recurringInterval} onValueChange={setRecurringInterval}>
+   642→ <SelectTrigger className="w-32"><SelectValue /></SelectTrigger>
+   643→ <SelectContent>
+   644→ <SelectItem value="DAILY">Daily</SelectItem>
+   645→ <SelectItem value="WEEKLY">Weekly</SelectItem>
+   646→ <SelectItem value="MONTHLY">Monthly</SelectItem>
+   647→ </SelectContent>
+   648→ </Select>
+   649→ )}
+   650→ </div>
+   651→ <div className="flex gap-2 justify-end">
+   652→ <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
+   653→ <Button type="submit" disabled={loading || !title.trim() || !assigneeId}>{loading ? 'Creating...' : 'Create Task'}</Button>
+   654→ </div>
+   655→ </form>
+   656→ )
+   657→}
+   658→
+   659→// ===================== TASK CARD =====================
+   660→function TaskCard({ task, onSelect }: { task: Task; onSelect: (id: string) => void }) {
+   661→ const { currentUser, updateTask, addActivity, users } = useAppStore()
+   662→ const dlStatus = getDeadlineStatus(task.deadline)
+   663→ const isManager = currentUser?.role === 'MANAGER'
+   664→ const pCfg = PRIORITY_CONFIG[task.priority]
+   665→ const sCfg = STATUS_CONFIG[task.status]
+   666→ const checklistDone = task._count?.completedChecklists || 0
+   667→ const checklistTotal = task._count?.checklists || 0
+   668→
+   669→ const handleStatusChange = async (newStatus: TaskStatus) => {
+   670→ if (!currentUser) return
+   671→ try {
+   672→ const updated = await API.put(`/api/tasks/${task.id}`, { status: newStatus })
+   673→ updateTask(task.id, updated)
+   674→ if (newStatus === 'IN_PROGRESS') {
+   675→ addActivity({ id: Date.now().toString(), action: 'TASK_STARTED', description: `${currentUser.name} started working on "${task.title}"`, userId: currentUser.id, goalId: task.goalId, taskId: task.id, createdAt: new Date().toISOString(), user: currentUser })
+   676→ }
+   677→ if (newStatus === 'COMPLETED') {
+   678→ addActivity({ id: Date.now().toString(), action: 'TASK_COMPLETED', description: `${currentUser.name} completed "${task.title}" ✅`, userId: currentUser.id, goalId: task.goalId, taskId: task.id, createdAt: new Date().toISOString(), user: currentUser })
+   679→ toast.success('Task completed! 🎉')
+   680→ }
+   681→ } catch { toast.error('Failed to update task') }
+   682→ }
+   683→
+   684→ return (
+   685→ <div
+   686→ className={`group rounded-xl border p-4 transition-all hover:shadow-md cursor-pointer ${dlStatus === 'overdue' && task.status !== 'COMPLETED' ? 'border-red-300 dark:border-red-800 animate-pulse' : 'border-border hover:border-primary/20'} ${task.status === 'COMPLETED' ? 'opacity-70' : ''}`}
+   687→ onClick={() => onSelect(task.id)}
+   688→ >
+   689→ <div className="flex items-start gap-3">
+   690→ <div className="flex flex-col items-center gap-1 pt-0.5">
+   691→ {isManager ? (
+   692→ <DropdownMenu>
+   693→ <DropdownMenuTrigger asChild onClick={e => e.stopPropagation()}>
+   694→ <button className={`w-5 h-5 rounded-full border-2 flex items-center justify-center transition-colors ${task.status === 'COMPLETED' ? 'bg-emerald-500 border-emerald-500 text-white' : task.status === 'IN_PROGRESS' ? 'border-blue-500 bg-blue-100 dark:bg-blue-900/30' : 'border-muted-foreground/30 hover:border-primary'}`}>
+   695→ {task.status === 'COMPLETED' && <Check size={12} />}
+   696→ {task.status === 'IN_PROGRESS' && <div className="w-2 h-2 rounded-full bg-blue-500" />}
+   697→ </button>
+   698→ </DropdownMenuTrigger>
+   699→ <DropdownMenuContent>
+   700→ <DropdownMenuItem onClick={e => { e.stopPropagation(); handleStatusChange('TODO') }}>☐ To-Do</DropdownMenuItem>
+   701→ <DropdownMenuItem onClick={e => { e.stopPropagation(); handleStatusChange('IN_PROGRESS') }}>🔄 In Progress</DropdownMenuItem>
+   702→ <DropdownMenuItem onClick={e => { e.stopPropagation(); handleStatusChange('COMPLETED') }}>✅ Completed</DropdownMenuItem>
+   703→ </DropdownMenuContent>
+   704→ </DropdownMenu>
+   705→ ) : (
+   706→ <button onClick={e => { e.stopPropagation(); handleStatusChange(task.status === 'TODO' ? 'IN_PROGRESS' : task.status === 'IN_PROGRESS' ? 'COMPLETED' : 'TODO') }} className={`w-5 h-5 rounded-full border-2 flex items-center justify-center transition-colors ${task.status === 'COMPLETED' ? 'bg-emerald-500 border-emerald-500 text-white' : task.status === 'IN_PROGRESS' ? 'border-blue-500 bg-blue-100 dark:bg-blue-900/30' : 'border-muted-foreground/30 hover:border-primary'}`}>
+   707→ {task.status === 'COMPLETED' && <Check size={12} />}
+   708→ {task.status === 'IN_PROGRESS' && <div className="w-2 h-2 rounded-full bg-blue-500" />}
+   709→ </button>
+   710→ )}
+   711→ </div>
+   712→
+   713→ <div className="flex-1 min-w-0">
+   714→ <div className="flex items-center gap-2 flex-wrap">
+   715→ <span className={`font-medium text-sm ${task.status === 'COMPLETED' ? 'line-through text-muted-foreground' : ''}`}>{task.title}</span>
+   716→ {task.weightage > 1 && <Badge variant="outline" className="text-[10px] px-1.5 py-0">{task.weightage}x</Badge>}
+   717→ </div>
+   718→
+   719→ <div className="flex items-center gap-2 mt-1.5 flex-wrap">
+   720→ <Badge variant="secondary" className={`text-[10px] ${pCfg.color} ${pCfg.bg}`}>
+   721→ {pCfg.emoji} {pCfg.label}
+   722→ </Badge>
+   723→ <Badge variant="secondary" className={`text-[10px] ${sCfg.color} ${sCfg.bg}`}>
+   724→ {sCfg.label}
+   725→ </Badge>
+   726→ {task.category && (
+   727→ <span className="flex items-center gap-1 text-[10px] text-muted-foreground">
+   728→ <span className="w-2.5 h-2.5 rounded-full" style={{ background: task.category.color }} />
+   729→ {task.category.name}
+   730→ </span>
+   731→ )}
+   732→ {checklistTotal > 0 && (
+   733→ <span className="text-[10px] text-muted-foreground">☑ {checklistDone}/{checklistTotal}</span>
+   734→ )}
+   735→ </div>
+   736→
+   737→ <div className="flex items-center gap-3 mt-2 text-xs text-muted-foreground">
+   738→ {task.assignee && (
+   739→ <span className="flex items-center gap-1">
+   740→ <Avatar className="w-4 h-4"><AvatarFallback className="text-[8px]">{task.assignee.name[0]}</AvatarFallback></Avatar>
+   741→ {task.assignee.name.split(' ')[0]}
+   742→ </span>
+   743→ )}
+   744→ {task.deadline && (
+   745→ <span className={`flex items-center gap-1 ${dlStatus === 'overdue' ? 'text-red-500 font-semibold' : dlStatus === 'urgent' ? 'text-orange-500 font-semibold' : dlStatus === 'soon' ? 'text-yellow-500' : ''}`}>
+   746→ <Clock size={12} />
+   747→ {dlStatus === 'overdue' ? 'Overdue!' : dlStatus === 'urgent' ? 'Due today!' : dlStatus === 'soon' ? 'Due soon' : format(new Date(task.deadline), 'MMM d')}
+   748→ </span>
+   749→ )}
+   750→ </div>
+   751→ </div>
+   752→ </div>
+   753→ </div>
+   754→ )
+   755→}
+   756→
+   757→// ===================== TASK DETAIL PANEL =====================
+   758→function TaskDetailPanel({ taskId, onClose }: { taskId: string; onClose: () => void }) {
+   759→ const { currentUser, tasks, users, updateTask, addActivity, addNotification, setTasks } = useAppStore()
+   760→ const [comment, setComment] = useState('')
+   761→ const [newChecklist, setNewChecklist] = useState('')
+   762→ const [comments, setComments] = useState<Comment[]>([])
+   763→ const [attachments, setAttachments] = useState<Attachment[]>([])
+   764→ const [checklists, setChecklists] = useState<TaskChecklist[]>([])
+   765→ const task = tasks.find(t => t.id === taskId)
+   766→ const [loadingComment, setLoadingComment] = useState(false)
+   767→ const fileInputRef = useRef<HTMLInputElement>(null)
+   768→
+   769→ const loadDetails = useCallback(async () => {
+   770→ if (!taskId) return
+   771→ const [taskData, commentsData, attachData] = await Promise.all([
+   772→ API.get(`/api/tasks/${taskId}`),
+   773→ API.get(`/api/tasks/${taskId}/comments`),
+   774→ API.get(`/api/tasks/${taskId}/attachments`)
+   775→ ])
+   776→ if (taskData.checklists) setChecklists(taskData.checklists)
+   777→ if (taskData.comments) setComments(taskData.comments)
+   778→ else setComments(commentsData)
+   779→ setAttachments(attachData)
+   780→ if (taskData.assignee || taskData.category || taskData.creator || taskData.goal) {
+   781→ updateTask(taskId, taskData)
+   782→ }
+   783→ }, [taskId, updateTask])
+   784→
+   785→ useEffect(() => { loadDetails() }, [loadDetails])
+   786→
+   787→ if (!task || !currentUser) return null
+   788→ const dlStatus = getDeadlineStatus(task.deadline)
+   789→ const pCfg = PRIORITY_CONFIG[task.priority]
+   790→
+   791→ const handleStatusChange = async (status: TaskStatus) => {
+   792→ try {
+   793→ const updated = await API.put(`/api/tasks/${taskId}`, { status })
+   794→ updateTask(taskId, updated)
+   795→ addActivity({ id: Date.now().toString(), action: status === 'COMPLETED' ? 'TASK_COMPLETED' : status === 'IN_PROGRESS' ? 'TASK_STARTED' : 'TASK_CREATED', description: `${currentUser.name} ${status === 'COMPLETED' ? 'completed' : status === 'IN_PROGRESS' ? 'started' : 'moved to todo'} "${task.title}"`, userId: currentUser.id, goalId: task.goalId, taskId, createdAt: new Date().toISOString(), user: currentUser })
+   796→ if (status === 'COMPLETED') toast.success('Task completed! 🎉')
+   797→ } catch { toast.error('Failed to update') }
+   798→ }
+   799→
+   800→ const handleReassign = async (newAssigneeId: string) => {
+   801→ try {
+   802→ const updated = await API.put(`/api/tasks/${taskId}`, { assigneeId: newAssigneeId })
+   803→ updateTask(taskId, updated)
+   804→ const newAssignee = users.find(u => u.id === newAssigneeId)
+   805→ addActivity({ id: Date.now().toString(), action: 'TASK_REASSIGNED', description: `Task reassigned: ${task.assignee?.name} → ${newAssignee?.name}`, userId: currentUser.id, goalId: task.goalId, taskId, createdAt: new Date().toISOString(), user: currentUser })
+   806→ toast.success(`Task reassigned to ${newAssignee?.name}`)
+   807→ } catch { toast.error('Failed to reassign') }
+   808→ }
+   809→
+   810→ const handleAddComment = async () => {
+   811→ if (!comment.trim()) return
+   812→ setLoadingComment(true)
+   813→ try {
+   814→ const c = await API.post(`/api/tasks/${taskId}/comments`, { content: comment, userId: currentUser.id })
+   815→ setComments(prev => [...prev, c])
+   816→ setComment('')
+   817→ } catch { toast.error('Failed to add comment') }
+   818→ setLoadingComment(false)
+   819→ }
+   820→
+   821→ const handleAddChecklist = async () => {
+   822→ if (!newChecklist.trim()) return
+   823→ try {
+   824→ const cl = await API.post(`/api/tasks/${taskId}/checklist`, { title: newChecklist })
+   825→ setChecklists(prev => [...prev, cl])
+   826→ setNewChecklist('')
+   827→ } catch { toast.error('Failed') }
+   828→ }
+   829→
+   830→ const handleToggleChecklist = async (clId: string, isCompleted: boolean) => {
+   831→ try {
+   832→ await API.put(`/api/checklist/${clId}`, { isCompleted: !isCompleted })
+   833→ setChecklists(prev => prev.map(c => c.id === clId ? { ...c, isCompleted: !isCompleted } : c))
+   834→ } catch {}
+   835→ }
+   836→
+   837→ const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+   838→ const file = e.target.files?.[0]
+   839→ if (!file) return
+   840→ const reader = new FileReader()
+   841→ reader.onload = async () => {
+   842→ const base64 = reader.result as string
+   843→ try {
+   844→ const a = await API.post(`/api/tasks/${taskId}/attachments`, {
+   845→ fileName: file.name, fileData: base64, fileType: file.type.startsWith('image') ? 'image' : 'file',
+   846→ uploadedBy: currentUser.id
+   847→ })
+   848→ setAttachments(prev => [...prev, a])
+   849→ toast.success('File uploaded!')
+   850→ } catch { toast.error('Upload failed') }
+   851→ }
+   852→ reader.readAsDataURL(file)
+   853→ e.target.value = ''
+   854→ }
+   855→
+   856→ const completedCL = checklists.filter(c => c.isCompleted).length
+   857→ const isManager = currentUser.role === 'MANAGER' || currentUser.role === 'OPERATIONS_LEAD'
+   858→
+   859→ return (
+   860→ <div className="fixed inset-0 z-50 flex">
+   861→ <div className="absolute inset-0 bg-black/50" onClick={onClose} />
+   862→ <div className="relative ml-auto w-full max-w-2xl bg-background shadow-xl flex flex-col max-h-screen">
+   863→ <div className="flex items-center justify-between p-4 border-b">
+   864→ <h3 className="font-semibold text-lg">Task Details</h3>
+   865→ <Button variant="ghost" size="icon" onClick={onClose}><X size={20} /></Button>
+   866→ </div>
+   867→
+   868→ <ScrollArea className="flex-1">
+   869→ <div className="p-4 space-y-6">
+   870→ {/* Header */}
+   871→ <div>
+   872→ <h2 className={`text-xl font-bold ${task.status === 'COMPLETED' ? 'line-through text-muted-foreground' : ''}`}>{task.title}</h2>
+   873→ <div className="flex items-center gap-2 mt-2 flex-wrap">
+   874→ <Badge className={`${pCfg.color} ${pCfg.bg}`}>{pCfg.emoji} {pCfg.label}</Badge>
+   875→ <Badge variant="outline">{task.weightage}x weight</Badge>
+   876→ {task.category && <Badge variant="outline"><span className="w-2 h-2 rounded-full mr-1" style={{ background: task.category.color }} />{task.category.name}</Badge>}
+   877→ {task.isRecurring && <Badge variant="outline">🔄 {task.recurringInterval}</Badge>}
+   878→ </div>
+   879→ </div>
+   880→
+   881→ {/* Status Actions */}
+   882→ <div className="flex gap-2">
+   883→ {task.status === 'TODO' && (
+   884→ <Button onClick={() => handleStatusChange('IN_PROGRESS')} className="gap-2"><PlayCircle size={16} /> Start Working</Button>
+   885→ )}
+   886→ {task.status === 'IN_PROGRESS' && (
+   887→ <Button onClick={() => handleStatusChange('COMPLETED')} className="gap-2 bg-emerald-600 hover:bg-emerald-700"><CheckCircle2 size={16} /> Mark Complete</Button>
+   888→ )}
+   889→ {task.status === 'COMPLETED' && (
+   890→ <Button onClick={() => handleStatusChange('TODO')} variant="outline" className="gap-2"><RotateCcw size={16} /> Reopen</Button>
+   891→ )}
+   892→ </div>
+   893→
+   894→ {/* Info Grid */}
+   895→ <div className="grid grid-cols-2 gap-4">
+   896→ <div className="space-y-1">
+   897→ <p className="text-xs text-muted-foreground">Assigned To</p>
+   898→ <div className="flex items-center gap-2">
+   899→ <Avatar className="w-6 h-6"><AvatarFallback className="text-[10px]">{task.assignee?.name?.[0]}</AvatarFallback></Avatar>
+   900→ <span className="text-sm font-medium">{task.assignee?.name}</span>
+   901→ </div>
+   902→ {isManager && (
+   903→ <Select onValueChange={handleReassign}>
+   904→ <SelectTrigger className="h-7 text-xs mt-1"><SelectValue placeholder="Reassign to..." /></SelectTrigger>
+   905→ <SelectContent>
+   906→ {users.filter(u => u.id !== task.assigneeId).map(u => (
+   907→ <SelectItem key={u.id} value={u.id}>{u.name}</SelectItem>
+   908→ ))}
+   909→ </SelectContent>
+   910→ </Select>
+   911→ )}
+   912→ </div>
+   913→ <div className="space-y-1">
+   914→ <p className="text-xs text-muted-foreground">Deadline</p>
+   915→ <p className={`text-sm font-medium flex items-center gap-1 ${dlStatus === 'overdue' ? 'text-red-500' : dlStatus === 'urgent' ? 'text-orange-500' : ''}`}>
+   916→ <Clock size={14} />
+   917→ {task.deadline ? format(new Date(task.deadline), 'PPP') : 'No deadline'}
+   918→ </p>
+   919→ </div>
+   920→ </div>
+   921→
+   922→ {/* Description */}
+   923→ {task.description && (
+   924→ <div>
+   925→ <p className="text-xs text-muted-foreground mb-1">Description</p>
+   926→ <div className="text-sm bg-muted/50 rounded-lg p-3 whitespace-pre-wrap">{task.description}</div>
+   927→ </div>
+   928→ )}
+   929→
+   930→ {/* Checklist */}
+   931→ <div>
+   932→ <div className="flex items-center justify-between mb-2">
+   933→ <p className="text-sm font-medium">Checklist ({completedCL}/{checklists.length})</p>
+   934→ {checklists.length > 0 && <Progress value={checklists.length ? (completedCL / checklists.length) * 100 : 0} className="w-24 h-2" />}
+   935→ </div>
+   936→ <div className="space-y-1">
+   937→ {checklists.map(cl => (
+   938→ <div key={cl.id} className="flex items-center gap-2 py-1">
+   939→ <Checkbox checked={cl.isCompleted} onCheckedChange={() => handleToggleChecklist(cl.id, cl.isCompleted)} />
+   940→ <span className={`text-sm ${cl.isCompleted ? 'line-through text-muted-foreground' : ''}`}>{cl.title}</span>
+   941→ </div>
+   942→ ))}
+   943→ </div>
+   944→ <div className="flex gap-2 mt-2">
+   945→ <Input placeholder="Add checklist item..." value={newChecklist} onChange={e => setNewChecklist(e.target.value)} onKeyDown={e => e.key === 'Enter' && handleAddChecklist()} className="h-8 text-sm" />
+   946→ <Button size="sm" variant="outline" onClick={handleAddChecklist} className="h-8">Add</Button>
+   947→ </div>
+   948→ </div>
+   949→
+   950→ {/* Attachments */}
+   951→ <div>
+   952→ <div className="flex items-center justify-between mb-2">
+   953→ <p className="text-sm font-medium">Attachments ({attachments.length})</p>
+   954→ <Button size="sm" variant="outline" className="h-7 text-xs gap-1" onClick={() => fileInputRef.current?.click()}>
+   955→ <Upload size={12} /> Upload
+   956→ </Button>
+   957→ <input ref={fileInputRef} type="file" className="hidden" accept="image/*,.pdf,.doc,.docx" onChange={handleFileUpload} />
+   958→ </div>
+   959→ {attachments.length > 0 && (
+   960→ <div className="grid grid-cols-3 gap-2">
+   961→ {attachments.map(a => (
+   962→ <div key={a.id} className="rounded-lg border p-2 text-center">
+   963→ {a.fileType === 'image' ? (
+   964→ <img src={a.fileData} alt={a.fileName} className="w-full h-20 object-cover rounded" />
+   965→ ) : (
+   966→ <File size={24} className="mx-auto text-muted-foreground" />
+   967→ )}
+   968→ <p className="text-[10px] text-muted-foreground mt-1 truncate">{a.fileName}</p>
+   969→ </div>
+   970→ ))}
+   971→ </div>
+   972→ )}
+   973→ </div>
+   974→
+   975→ {/* Comments */}
+   976→ <div>
+   977→ <p className="text-sm font-medium mb-2">Comments ({comments.length})</p>
+   978→ <div className="space-y-3 max-h-60 overflow-y-auto">
+   979→ {comments.map(c => (
+   980→ <div key={c.id} className="flex gap-2">
+   981→ <Avatar className="w-7 h-7 flex-shrink-0"><AvatarFallback className="text-[10px]">{c.user?.name?.[0]}</AvatarFallback></Avatar>
+   982→ <div className="flex-1">
+   983→ <div className="flex items-center gap-2">
+   984→ <span className="text-sm font-medium">{c.user?.name}</span>
+   985→ <span className="text-[10px] text-muted-foreground">{formatDistanceToNow(new Date(c.createdAt), { addSuffix: true })}</span>
+   986→ </div>
+   987→ <p className="text-sm text-muted-foreground mt-0.5">{c.content}</p>
+   988→ </div>
+   989→ </div>
+   990→ ))}
+   991→ </div>
+   992→ <div className="flex gap-2 mt-3">
+   993→ <Input placeholder="Write a comment..." value={comment} onChange={e => setComment(e.target.value)} onKeyDown={e => e.key === 'Enter' && handleAddComment()} className="text-sm" />
+   994→ <Button size="sm" onClick={handleAddComment} disabled={!comment.trim() || loadingComment}><Send size={14} /></Button>
+   995→ </div>
+   996→ </div>
+   997→ </div>
+   998→ </ScrollArea>
+   999→ </div>
+  1000→ </div>
+  1001→ )
+  1002→}
+  1003→
+  1004→// ===================== GOAL CARD =====================
+  1005→function GoalCard({ goal, tasks, onSelect }: { goal: Goal; tasks: Task[]; onSelect: () => void }) {
+  1006→ const goalTasks = tasks.filter(t => t.goalId === goal.id)
+  1007→ const progress = calcGoalProgress(goalTasks)
+  1008→ const completed = goalTasks.filter(t => t.status === 'COMPLETED').length
+  1009→ const overdue = goalTasks.filter(t => t.deadline && new Date(t.deadline) < new Date() && t.status !== 'COMPLETED').length
+  1010→
+  1011→ return (
+  1012→ <Card className={`transition-all hover:shadow-lg cursor-pointer ${goal.status === 'COMPLETED' ? 'opacity-60' : ''}`} onClick={onSelect}>
+  1013→ <CardHeader className="pb-3">
+  1014→ <div className="flex items-start justify-between">
+  1015→ <div className="flex-1">
+  1016→ <CardTitle className="text-base">{goal.title}</CardTitle>
+  1017→ {goal.description && <CardDescription className="text-xs mt-1 line-clamp-2">{goal.description}</CardDescription>}
+  1018→ </div>
+  1019→ <Badge variant={goal.status === 'ACTIVE' ? 'default' : goal.status === 'COMPLETED' ? 'secondary' : 'outline'} className="text-[10px]">
+  1020→ {goal.status}
+  1021→ </Badge>
+  1022→ </div>
+  1023→ </CardHeader>
+  1024→ <CardContent>
+  1025→ <div className="flex items-center justify-between text-sm mb-2">
+  1026→ <span className="text-muted-foreground">{completed}/{goalTasks.length} tasks</span>
+  1027→ <span className={`font-bold ${progress === 100 ? 'text-emerald-500' : progress > 50 ? 'text-orange-500' : 'text-red-500'}`}>{progress}%</span>
+  1028→ </div>
+  1029→ <Progress value={progress} className="h-2.5" />
+  1030→ <div className="flex items-center gap-3 mt-3 text-xs text-muted-foreground">
+  1031→ <span className="flex items-center gap-1"><Calendar size={12} />{goal.timeframe}</span>
+  1032→ {overdue > 0 && <span className="text-red-500 font-semibold flex items-center gap-1"><AlertTriangle size={12} />{overdue} overdue</span>}
+  1033→ </div>
+  1034→ </CardContent>
+  1035→ </Card>
+  1036→ )
+  1037→}
+  1038→
+  1039→// ===================== LEADERBOARD =====================
+  1040→function Leaderboard({ tasks, users }: { tasks: Task[]; users: User[] }) {
+  1041→ const leaderboard = getLeaderboard(tasks, users)
+  1042→ const medals = ['🥇', '🥈', '🥉']
+  1043→
+  1044→ return (
+  1045→ <Card>
+  1046→ <CardHeader className="pb-3">
+  1047→ <CardTitle className="text-base flex items-center gap-2"><Trophy size={18} className="text-amber-500" /> This Week&apos;s Leaderboard</CardTitle>
+  1048→ </CardHeader>
+  1049→ <CardContent>
+  1050→ <div className="space-y-2">
+  1051→ {leaderboard.map((entry, i) => (
+  1052→ <div key={entry.userId} className={`flex items-center gap-3 p-2.5 rounded-lg ${i === 0 ? 'bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800' : 'hover:bg-muted/50'}`}>
+  1053→ <span className="text-lg w-8 text-center">{medals[i] || `${i + 1}.`}</span>
+  1054→ <Avatar className="w-8 h-8">
+  1055→ <AvatarFallback className="text-xs bg-gradient-to-br from-orange-400 to-red-400 text-white">
+  1056→ {entry.userName.split(' ').map(n => n[0]).join('')}
+  1057→ </AvatarFallback>
+  1058→ </Avatar>
+  1059→ <div className="flex-1 min-w-0">
+  1060→ <p className="text-sm font-medium truncate">{entry.userName}</p>
+  1061→ <p className="text-[10px] text-muted-foreground">{roleLabel(entry.userRole)} · {entry.tasksCompleted} tasks</p>
+  1062→ </div>
+  1063→ <div className="text-right">
+  1064→ <p className="text-sm font-bold text-primary">{entry.points} pts</p>
+  1065→ {entry.streak > 0 && (
+  1066→ <p className="text-[10px] flex items-center gap-0.5 justify-end"><Flame size={10} className="text-orange-500" />{entry.streak} day streak</p>
+  1067→ )}
+  1068→ </div>
+  1069→ </div>
+  1070→ ))}
+  1071→ </div>
+  1072→ </CardContent>
+  1073→ </Card>
+  1074→ )
+  1075→}
+  1076→
+  1077→// ===================== ACTIVITY FEED =====================
+  1078→function ActivityFeed({ activities }: { activities: ActivityLog[] }) {
+  1079→ const actionIcons: Record<string, React.ReactNode> = {
+  1080→ GOAL_CREATED: <Target size={14} className="text-blue-500" />,
+  1081→ TASK_CREATED: <Plus size={14} className="text-green-500" />,
+  1082→ TASK_ASSIGNED: <UserPlus size={14} className="text-purple-500" />,
+  1083→ TASK_STARTED: <PlayCircle size={14} className="text-blue-500" />,
+  1084→ TASK_COMPLETED: <CheckCircle2 size={14} className="text-emerald-500" />,
+  1085→ TASK_REASSIGNED: <ArrowUpRight size={14} className="text-orange-500" />,
+  1086→ COMMENT_ADDED: <MessageSquare size={14} className="text-sky-500" />,
+  1087→ ATTACHMENT_UPLOADED: <Paperclip size={14} className="text-slate-500" />,
+  1088→ }
+  1089→
+  1090→ return (
+  1091→ <Card>
+  1092→ <CardHeader className="pb-3">
+  1093→ <CardTitle className="text-base flex items-center gap-2"><Activity size={18} /> Activity Feed</CardTitle>
+  1094→ </CardHeader>
+  1095→ <CardContent>
+  1096→ <ScrollArea className="max-h-96">
+  1097→ <div className="space-y-3">
+  1098→ {activities.length === 0 ? (
+  1099→ <p className="text-sm text-muted-foreground text-center py-4">No activity yet</p>
+  1100→ ) : activities.slice(0, 30).map(a => (
+  1101→ <div key={a.id} className="flex gap-3 items-start">
+  1102→ <div className="mt-0.5">{actionIcons[a.action] || <Circle size={14} className="text-muted-foreground" />}</div>
+  1103→ <div className="flex-1 min-w-0">
+  1104→ <p className="text-sm">{a.description}</p>
+  1105→ <p className="text-[10px] text-muted-foreground mt-0.5">{formatDistanceToNow(new Date(a.createdAt), { addSuffix: true })}</p>
+  1106→ </div>
+  1107→ </div>
+  1108→ ))}
+  1109→ </div>
+  1110→ </ScrollArea>
+  1111→ </CardContent>
+  1112→ </Card>
+  1113→ )
+  1114→}
+  1115→
+  1116→// ===================== MEMBER PROGRESS CARD =====================
+  1117→function MemberProgressCard({ member }: { member: MemberProgressType }) {
+  1118→ const roleColors: Record<string, string> = {
+  1119→ MANAGER: 'from-orange-500 to-red-500',
+  1120→ OPERATIONS_LEAD: 'from-purple-500 to-pink-500',
+  1121→ DEVELOPER: 'from-emerald-500 to-teal-500',
+  1122→ }
+  1123→
+  1124→ return (
+  1125→ <Card className="hover:shadow-md transition-shadow">
+  1126→ <CardContent className="p-4">
+  1127→ <div className="flex items-center gap-3 mb-3">
+  1128→ <Avatar className="w-10 h-10">
+  1129→ <AvatarFallback className={`text-sm bg-gradient-to-br ${roleColors[member.userRole] || 'from-gray-500 to-gray-600'} text-white`}>
+  1130→ {member.userName.split(' ').map(n => n[0]).join('')}
+  1131→ </AvatarFallback>
+  1132→ </Avatar>
+  1133→ <div className="flex-1">
+  1134→ <p className="font-medium text-sm">{member.userName}</p>
+  1135→ <p className="text-[10px] text-muted-foreground">{roleLabel(member.userRole)}</p>
+  1136→ </div>
+  1137→ {member.streak > 0 && (
+  1138→ <div className="flex items-center gap-1 text-xs text-orange-500 font-medium">
+  1139→ <Flame size={14} />{member.streak}
+  1140→ </div>
+  1141→ )}
+  1142→ </div>
+  1143→
+  1144→ <div className="grid grid-cols-4 gap-2 text-center mb-3">
+  1145→ <div><p className="text-lg font-bold">{member.assigned}</p><p className="text-[10px] text-muted-foreground">Assigned</p></div>
+  1146→ <div><p className="text-lg font-bold text-emerald-500">{member.completed}</p><p className="text-[10px] text-muted-foreground">Done</p></div>
+  1147→ <div><p className="text-lg font-bold text-blue-500">{member.inProgress}</p><p className="text-[10px] text-muted-foreground">Active</p></div>
+  1148→ <div><p className="text-lg font-bold text-amber-500">{member.pending}</p><p className="text-[10px] text-muted-foreground">Pending</p></div>
+  1149→ </div>
+  1150→
+  1151→ <div className="flex items-center justify-between text-xs mb-1.5">
+  1152→ <span className="text-muted-foreground">Completion Rate</span>
+  1153→ <span className={`font-semibold ${member.completionRate >= 70 ? 'text-emerald-500' : member.completionRate >= 40 ? 'text-amber-500' : 'text-red-500'}`}>{member.completionRate}%</span>
+  1154→ </div>
+  1155→ <Progress value={member.completionRate} className="h-2" />
+  1156→ <div className="flex items-center justify-between mt-2 text-xs text-muted-foreground">
+  1157→ <span className="flex items-center gap-1"><Zap size={12} className="text-amber-500" />{member.points} points</span>
+  1158→ </div>
+  1159→ </CardContent>
+  1160→ </Card>
+  1161→ )
+  1162→}
+  1163→
+  1164→// ===================== URGENT TASKS ALERT =====================
+  1165→function UrgentTasksAlert({ tasks }: { tasks: Task[] }) {
+  1166→ const now = new Date()
+  1167→ const overdue = tasks.filter(t => t.deadline && new Date(t.deadline) < now && t.status !== 'COMPLETED')
+  1168→ const urgent = tasks.filter(t => {
+  1169→ if (!t.deadline || t.status === 'COMPLETED') return false
+  1170→ const diff = differenceInDays(new Date(t.deadline), now)
+  1171→ return diff >= 0 && diff <= 1
+  1172→ })
+  1173→
+  1174→ if (overdue.length === 0 && urgent.length === 0) return null
+  1175→
+  1176→ return (
+  1177→ <Alert variant="destructive" className="border-red-300 dark:border-red-800">
+  1178→ <AlertTriangle className="h-4 w-4" />
+  1179→ <AlertTitle>Urgent Tasks Alert!</AlertTitle>
+  1180→ <AlertDescription>
+  1181→ {overdue.length > 0 && <span className="text-red-600 dark:text-red-400 font-semibold">{overdue.length} task{overdue.length > 1 ? 's' : ''} overdue! </span>}
+  1182→ {urgent.length > 0 && <span className="text-orange-600 dark:text-orange-400 font-semibold">{urgent.length} task{urgent.length > 1 ? 's' : ''} due within 24hrs!</span>}
+  1183→ </AlertDescription>
+  1184→ </Alert>
+  1185→ )
+  1186→}
+  1187→
+  1188→// ===================== SEARCH & FILTER BAR =====================
+  1189→function TaskFilterBar() {
+  1190→ const { taskFilters, setTaskFilter, resetTaskFilters, categories, users, currentUser } = useAppStore()
+  1191→ const isManager = currentUser?.role === 'MANAGER'
+  1192→
+  1193→ return (
+  1194→ <div className="flex flex-wrap gap-2 items-center">
+  1195→ <div className="relative flex-1 min-w-[200px]">
+  1196→ <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+  1197→ <Input placeholder="Search tasks..." value={taskFilters.search} onChange={e => setTaskFilter('search', e.target.value)} className="pl-9 h-9" />
+  1198→ </div>
+  1199→ <Select value={taskFilters.status} onValueChange={v => setTaskFilter('status', v === '_all' ? '' : v)}>
+  1200→ <SelectTrigger className="w-32 h-9"><SelectValue placeholder="Status" /></SelectTrigger>
+  1201→ <SelectContent>
+  1202→ <SelectItem value="_all">All Status</SelectItem>
+  1203→ <SelectItem value="TODO">To-Do</SelectItem>
+  1204→ <SelectItem value="IN_PROGRESS">In Progress</SelectItem>
+  1205→ <SelectItem value="COMPLETED">Completed</SelectItem>
+  1206→ </SelectContent>
+  1207→ </Select>
+  1208→ <Select value={taskFilters.priority} onValueChange={v => setTaskFilter('priority', v === '_all' ? '' : v)}>
+  1209→ <SelectTrigger className="w-32 h-9"><SelectValue placeholder="Priority" /></SelectTrigger>
+  1210→ <SelectContent>
+  1211→ <SelectItem value="_all">All Priority</SelectItem>
+  1212→ <SelectItem value="URGENT">🚨 Urgent</SelectItem>
+  1213→ <SelectItem value="HIGH">🔴 High</SelectItem>
+  1214→ <SelectItem value="MEDIUM">🟡 Medium</SelectItem>
+  1215→ <SelectItem value="LOW">🟢 Low</SelectItem>
+  1216→ </SelectContent>
+  1217→ </Select>
+  1218→ {isManager && (
+  1219→ <Select value={taskFilters.assigneeId} onValueChange={v => setTaskFilter('assigneeId', v === '_all' ? '' : v)}>
+  1220→ <SelectTrigger className="w-36 h-9"><SelectValue placeholder="Assignee" /></SelectTrigger>
+  1221→ <SelectContent>
+  1222→ <SelectItem value="_all">All Members</SelectItem>
+  1223→ {users.map(u => <SelectItem key={u.id} value={u.id}>{u.name}</SelectItem>)}
+  1224→ </SelectContent>
+  1225→ </Select>
+  1226→ )}
+  1227→ <Select value={taskFilters.categoryId} onValueChange={v => setTaskFilter('categoryId', v === '_all' ? '' : v)}>
+  1228→ <SelectTrigger className="w-32 h-9"><SelectValue placeholder="Category" /></SelectTrigger>
+  1229→ <SelectContent>
+  1230→ <SelectItem value="_all">All Categories</SelectItem>
+  1231→ {categories.map(c => (
+  1232→ <SelectItem key={c.id} value={c.id}>
+  1233→ <span className="flex items-center gap-2"><span className="w-2.5 h-2.5 rounded-full" style={{ background: c.color }} />{c.name}</span>
+  1234→ </SelectItem>
+  1235→ ))}
+  1236→ </SelectContent>
+  1237→ </Select>
+  1238→ <Button variant="ghost" size="sm" onClick={resetTaskFilters} className="h-9 text-xs">Clear</Button>
+  1239→ </div>
+  1240→ )
+  1241→}
+  1242→
+  1243→// ===================== GANTT VIEW =====================
+  1244→function GanttView({ tasks }: { tasks: Task[] }) {
+  1245→ const taskWithDates = tasks.filter(t => t.deadline).sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime())
+  1246→ if (taskWithDates.length === 0) return <p className="text-sm text-muted-foreground text-center py-8">No tasks with deadlines to show timeline</p>
+  1247→
+  1248→ const allDates = taskWithDates.flatMap(t => [new Date(t.createdAt), new Date(t.deadline!)]).sort((a, b) => a.getTime() - b.getTime())
+  1249→ const minDate = startOfDay(addDays(allDates[0], -1))
+  1250→ const maxDate = startOfDay(addDays(allDates[allDates.length - 1], 1))
+  1251→ const totalDays = Math.max(differenceInDays(maxDate, minDate), 1)
+  1252→
+  1253→ const getLeft = (date: string) => ((new Date(date).getTime() - minDate.getTime()) / (totalDays * 86400000)) * 100
+  1254→ const getWidth = (start: string, end: string) => Math.max(((new Date(end).getTime() - new Date(start).getTime()) / (totalDays * 86400000)) * 100, 2)
+  1255→
+  1256→ const priorityColors: Record<string, string> = {
+  1257→ URGENT: 'bg-red-500', HIGH: 'bg-orange-500', MEDIUM: 'bg-amber-400', LOW: 'bg-emerald-400'
+  1258→ }
+  1259→
+  1260→ return (
+  1261→ <Card>
+  1262→ <CardHeader className="pb-3"><CardTitle className="text-base">Goal Timeline</CardTitle></CardHeader>
+  1263→ <CardContent>
+  1264→ <ScrollArea className="w-full" orientation="horizontal">
+  1265→ <div className="min-w-[600px]">
+  1266→ <div className="flex items-center justify-between text-[10px] text-muted-foreground mb-2 px-40">
+  1267→ <span>{format(minDate, 'MMM d')}</span>
+  1268→ <span>{format(maxDate, 'MMM d')}</span>
+  1269→ </div>
+  1270→ <div className="space-y-2">
+  1271→ {taskWithDates.map(t => {
+  1272→ const isDelayed = t.status !== 'COMPLETED' && t.deadline && new Date(t.deadline) < new Date()
+  1273→ return (
+  1274→ <div key={t.id} className="flex items-center gap-2 h-8">
+  1275→ <div className="w-36 text-xs truncate text-muted-foreground flex-shrink-0">{t.title}</div>
+  1276→ <div className="flex-1 relative h-6 bg-muted/30 rounded">
+  1277→ <div
+  1278→ className={`absolute top-0.5 h-5 rounded ${priorityColors[t.priority]} ${t.status === 'COMPLETED' ? 'opacity-60' : ''} ${isDelayed ? 'animate-pulse' : ''} flex items-center px-2`}
+  1279→ style={{ left: `${getLeft(t.createdAt)}%`, width: `${getWidth(t.createdAt, t.deadline!)}%` }}
+  1280→ >
+  1281→ <span className="text-[9px] text-white font-medium truncate">{t.assignee?.name?.split(' ')[0]}</span>
+  1282→ </div>
+  1283→ {t.completedAt && (
+  1284→ <div className="absolute top-0.5 h-5 rounded bg-emerald-600/80 flex items-center px-2" style={{ left: `${getLeft(t.completedAt)}%`, width: '6px' }}>
+  1285→ <Check size={10} className="text-white" />
+  1286→ </div>
+  1287→ )}
+  1288→ </div>
+  1289→ </div>
+  1290→ )
+  1291→ })}
+  1292→ </div>
+  1293→ </div>
+  1294→ </ScrollArea>
+  1295→ </CardContent>
+  1296→ </Card>
+  1297→ )
+  1298→}
+  1299→
+  1300→// ===================== REPORT DIALOG =====================
+  1301→function ReportDialog() {
+  1302→ const [report, setReport] = useState<ReportData | null>(null)
+  1303→ const [loading, setLoading] = useState(false)
+  1304→
+  1305→ const generateReport = async () => {
+  1306→ setLoading(true)
+  1307→ try {
+  1308→ const data = await API.get('/api/report?period=month')
+  1309→ setReport(data)
+  1310→ } catch { toast.error('Failed to generate report') }
+  1311→ setLoading(false)
+  1312→ }
+  1313→
+  1314→ const handlePrint = () => {
+  1315→ window.print()
+  1316→ }
+  1317→
+  1318→ return (
+  1319→ <Dialog>
+  1320→ <DialogTrigger asChild>
+  1321→ <Button variant="outline" size="sm" className="gap-2" onClick={generateReport}>
+  1322→ <FileText size={14} /> Generate Report
+  1323→ </Button>
+  1324→ </DialogTrigger>
+  1325→ <DialogContent className="max-w-2xl max-h-[80vh]">
+  1326→ <DialogHeader>
+  1327→ <DialogTitle>Monthly Report</DialogTitle>
+  1328→ </DialogHeader>
+  1329→ {loading && <div className="py-8 text-center"><Skeleton className="h-40 w-full" /></div>}
+  1330→ {report && (
+  1331→ <ScrollArea className="max-h-[60vh]">
+  1332→ <div className="space-y-4 print:space-y-2">
+  1333→ <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+  1334→ <StatCard label="Total Goals" value={report.totalGoals} />
+  1335→ <StatCard label="Goal Completion" value={`${report.goalCompletionRate}%`} />
+  1336→ <StatCard label="Total Tasks" value={report.totalTasks} />
+  1337→ <StatCard label="Task Completion" value={`${report.taskCompletionRate}%`} />
+  1338→ </div>
+  1339→ <div className="text-sm font-medium">Avg Time per Task: {report.avgTimePerTask > 0 ? `${report.avgTimePerTask}h` : 'N/A'}</div>
+  1340→ <div className="space-y-2">
+  1341→ <h4 className="font-medium text-sm">Team Performance</h4>
+  1342→ {report.members.map(m => (
+  1343→ <div key={m.userId} className="flex items-center justify-between p-2 rounded-lg bg-muted/50">
+  1344→ <div className="flex items-center gap-2">
+  1345→ <Avatar className="w-6 h-6"><AvatarFallback className="text-[10px]">{m.userName[0]}</AvatarFallback></Avatar>
+  1346→ <span className="text-sm">{m.userName}</span>
+  1347→ </div>
+  1348→ <div className="flex items-center gap-4 text-sm">
+  1349→ <span>{m.completed}/{m.assigned} tasks</span>
+  1350→ <span className={`font-semibold ${m.completionRate >= 70 ? 'text-emerald-500' : 'text-amber-500'}`}>{m.completionRate}%</span>
+  1351→ </div>
+  1352→ </div>
+  1353→ ))}
+  1354→ </div>
+  1355→ <Button onClick={handlePrint} className="w-full gap-2 print:hidden"><Download size={14} /> Export as PDF (Print)</Button>
+  1356→ </div>
+  1357→ </ScrollArea>
+  1358→ )}
+  1359→ </DialogContent>
+  1360→ </Dialog>
+  1361→ )
+  1362→}
+  1363→
+  1364→function StatCard({ label, value }: { label: string; value: string | number }) {
+  1365→ return (
+  1366→ <div className="rounded-lg border p-3 text-center">
+  1367→ <p className="text-2xl font-bold text-primary">{value}</p>
+  1368→ <p className="text-[10px] text-muted-foreground">{label}</p>
+  1369→ </div>
+  1370→ )
+  1371→}
+  1372→
+  1373→// ===================== MAIN DASHBOARD VIEWS =====================
+  1374→function ManagerDashboard() {
+  1375→ const { goals, tasks, users, activities, currentUser, setActiveView, setSelectedGoalId } = useAppStore()
+  1376→ const [showGoalForm, setShowGoalForm] = useState(false)
+  1377→ const isManager = currentUser?.role === 'MANAGER'
+  1378→
+  1379→ const stats = getDashboardStats(goals, tasks)
+  1380→ const memberProgress = users.map(u => getMemberProgress(tasks, u))
+  1381→ const overdueTasks = tasks.filter(t => t.deadline && new Date(t.deadline) < new Date() && t.status !== 'COMPLETED')
+  1382→
+  1383→ return (
+  1384→ <div className="space-y-6">
+  1385→ <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+  1386→ <div>
+  1387→ <h1 className="text-2xl font-bold">Dashboard</h1>
+  1388→ <p className="text-sm text-muted-foreground">Welcome back, {currentUser?.name}! Here&apos;s your team overview.</p>
+  1389→ </div>
+  1390→ <div className="flex gap-2">
+  1391→ <ReportDialog />
+  1392→ <Dialog open={showGoalForm} onOpenChange={setShowGoalForm}>
+  1393→ <DialogTrigger asChild>
+  1394→ <Button className="gap-2"><Plus size={16} /> New Goal</Button>
+  1395→ </DialogTrigger>
+  1396→ <DialogContent>
+  1397→ <DialogHeader><DialogTitle>Create New Goal</DialogTitle><DialogDescription>Set a company goal with timeframe and optional template</DialogDescription></DialogHeader>
+  1398→ <GoalForm onClose={() => setShowGoalForm(false)} />
+  1399→ </DialogContent>
+  1400→ </Dialog>
+  1401→ </div>
+  1402→ </div>
+  1403→
+  1404→ <UrgentTasksAlert tasks={tasks} />
+  1405→ <OverallProgressBar goals={goals} tasks={tasks} />
+  1406→
+  1407→ <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+  1408→ <div className="lg:col-span-2 space-y-6">
+  1409→ {/* Goals Grid */}
+  1410→ <div>
+  1411→ <div className="flex items-center justify-between mb-3">
+  1412→ <h2 className="text-lg font-semibold flex items-center gap-2"><Target size={18} /> Active Goals</h2>
+  1413→ <Button variant="ghost" size="sm" onClick={() => setActiveView('goals')}>View All <ChevronRight size={14} /></Button>
+  1414→ </div>
+  1415→ {goals.filter(g => g.status === 'ACTIVE').length === 0 ? (
+  1416→ <Card className="border-dashed"><CardContent className="p-8 text-center text-muted-foreground"><Target size={32} className="mx-auto mb-2 opacity-30" /><p>No active goals yet. Create your first goal!</p></CardContent></Card>
+  1417→ ) : (
+  1418→ <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+  1419→ {goals.filter(g => g.status === 'ACTIVE').slice(0, 4).map(g => (
+  1420→ <GoalCard key={g.id} goal={g} tasks={tasks} onSelect={() => { setSelectedGoalId(g.id); setActiveView('goals') }} />
+  1421→ ))}
+  1422→ </div>
+  1423→ )}
+  1424→ </div>
+  1425→
+  1426→ {/* Gantt View */}
+  1427→ <GanttView tasks={tasks.filter(t => t.goalId === goals.find(g => g.status === 'ACTIVE')?.id)} />
+  1428→
+  1429→ {/* Activity Feed */}
+  1430→ <ActivityFeed activities={activities} />
+  1431→ </div>
+  1432→
+  1433→ <div className="space-y-6">
+  1434→ <Leaderboard tasks={tasks} users={users} />
+  1435→
+  1436→ {/* Member Progress Cards */}
+  1437→ <div>
+  1438→ <h3 className="text-sm font-semibold mb-3 flex items-center gap-2"><Users size={16} /> Team Progress</h3>
+  1439→ <div className="space-y-3">
+  1440→ {memberProgress.map(m => <MemberProgressCard key={m.userId} member={m} />)}
+  1441→ </div>
+  1442→ </div>
+  1443→
+  1444→ {/* Quick Stats */}
+  1445→ <Card>
+  1446→ <CardContent className="p-4 space-y-3">
+  1447→ <h3 className="text-sm font-semibold">Quick Actions</h3>
+  1448→ <Button variant="outline" className="w-full justify-start gap-2 text-sm" onClick={() => setActiveView('tasks')}>
+  1449→ <ListTodo size={14} /> View All Tasks
+  1450→ </Button>
+  1451→ <Button variant="outline" className="w-full justify-start gap-2 text-sm" onClick={() => setActiveView('team')}>
+  1452→ <Users size={14} /> Team Details
+  1453→ </Button>
+  1454→ <Button variant="outline" className="w-full justify-start gap-2 text-sm" onClick={() => setActiveView('analytics')}>
+  1455→ <BarChart3 size={14} /> Analytics
+  1456→ </Button>
+  1457→ </CardContent>
+  1458→ </Card>
+  1459→ </div>
+  1460→ </div>
+  1461→ </div>
+  1462→ )
+  1463→}
+  1464→
+  1465→function TeamMemberDashboard() {
+  1466→ const { currentUser, tasks, goals, activities, setActiveView, setSelectedGoalId, setSelectedTaskId } = useAppStore()
+  1467→ if (!currentUser) return null
+  1468→
+  1469→ const myTasks = tasks.filter(t => t.assigneeId === currentUser.id)
+  1470→ const todoTasks = myTasks.filter(t => t.status === 'TODO').sort((a, b) => {
+  1471→ const pOrder = { URGENT: 0, HIGH: 1, MEDIUM: 2, LOW: 3 }
+  1472→ return (pOrder[a.priority] ?? 2) - (pOrder[b.priority] ?? 2)
+  1473→ })
+  1474→ const inProgressTasks = myTasks.filter(t => t.status === 'IN_PROGRESS')
+  1475→ const completedTasks = myTasks.filter(t => t.status === 'COMPLETED')
+  1476→ const totalProgress = myTasks.length ? Math.round((completedTasks.length / myTasks.length) * 100) : 0
+  1477→ const myPoints = completedTasks.reduce((s, t) => s + t.weightage * 10, 0)
+  1478→
+  1479→ const activeGoal = goals.find(g => g.status === 'ACTIVE')
+  1480→ const goalTasks = activeGoal ? tasks.filter(t => t.goalId === activeGoal.id) : []
+  1481→ const goalProgress = activeGoal ? calcGoalProgress(goalTasks) : 0
+  1482→
+  1483→ return (
+  1484→ <div className="space-y-6">
+  1485→ <div className="flex items-center justify-between">
+  1486→ <div>
+  1487→ <h1 className="text-2xl font-bold">My Dashboard</h1>
+  1488→ <p className="text-sm text-muted-foreground">Welcome, {currentUser.name}! Here are your tasks.</p>
+  1489→ </div>
+  1490→ {currentUser.streak > 0 && (
+  1491→ <Badge variant="outline" className="gap-1 text-sm py-1.5 px-3 border-orange-300 dark:border-orange-700">
+  1492→ <Flame size={16} className="text-orange-500" /> {currentUser.streak} day streak!
+  1493→ </Badge>
+  1494→ )}
+  1495→ </div>
+  1496→
+  1497→ {/* Company Progress */}
+  1498→ {activeGoal && (
+  1499→ <Card className="border-primary/10">
+  1500→ <CardContent className="p-4">
+  1501→ <div className="flex items-center justify-between mb-2">
+  1502→ <div>
+  1503→ <h3 className="font-semibold">Company Goal: {activeGoal.title}</h3>
+  1504→ <p className="text-xs text-muted-foreground">{activeGoal.timeframe} target</p>
+  1505→ </div>
+  1506→ <span className="text-2xl font-bold text-primary">{goalProgress}%</span>
+  1507→ </div>
+  1508→ <Progress value={goalProgress} className="h-3" />
+  1509→ </CardContent>
+  1510→ </Card>
+  1511→ )}
+  1512→
+  1513→ {/* My Stats */}
+  1514→ <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+  1515→ <Card><CardContent className="p-4 text-center"><p className="text-2xl font-bold">{myTasks.length}</p><p className="text-xs text-muted-foreground">Total Tasks</p></CardContent></Card>
+  1516→ <Card><CardContent className="p-4 text-center"><p className="text-2xl font-bold text-emerald-500">{completedTasks.length}</p><p className="text-xs text-muted-foreground">Completed</p></CardContent></Card>
+  1517→ <Card><CardContent className="p-4 text-center"><p className="text-2xl font-bold text-blue-500">{inProgressTasks.length}</p><p className="text-xs text-muted-foreground">In Progress</p></CardContent></Card>
+  1518→ <Card><CardContent className="p-4 text-center"><p className="text-2xl font-bold text-amber-500">{myPoints}</p><p className="text-xs text-muted-foreground">Points</p></CardContent></Card>
+  1519→ </div>
+  1520→
+  1521→ {/* My Progress */}
+  1522→ <Card>
+  1523→ <CardContent className="p-4">
+  1524→ <div className="flex items-center justify-between mb-2">
+  1525→ <span className="text-sm font-medium">My Overall Progress</span>
+  1526→ <span className="text-sm font-bold text-primary">{totalProgress}%</span>
+  1527→ </div>
+  1528→ <Progress value={totalProgress} className="h-3" />
+  1529→ </CardContent>
+  1530→ </Card>
+  1531→
+  1532→ <UrgentTasksAlert tasks={myTasks} />
+  1533→
+  1534→ {/* To-Do Tasks */}
+  1535→ {todoTasks.length > 0 && (
+  1536→ <div>
+  1537→ <h2 className="text-lg font-semibold mb-3 flex items-center gap-2"><Circle size={18} className="text-slate-400" /> To-Do ({todoTasks.length})</h2>
+  1538→ <div className="space-y-2">
+  1539→ {todoTasks.map(t => <TaskCard key={t.id} task={t} onSelect={id => setSelectedTaskId(id)} />)}
+  1540→ </div>
+  1541→ </div>
+  1542→ )}
+  1543→
+  1544→ {/* In Progress */}
+  1545→ {inProgressTasks.length > 0 && (
+  1546→ <div>
+  1547→ <h2 className="text-lg font-semibold mb-3 flex items-center gap-2"><PlayCircle size={18} className="text-blue-500" /> In Progress ({inProgressTasks.length})</h2>
+  1548→ <div className="space-y-2">
+  1549→ {inProgressTasks.map(t => <TaskCard key={t.id} task={t} onSelect={id => setSelectedTaskId(id)} />)}
+  1550→ </div>
+  1551→ </div>
+  1552→ )}
+  1553→
+  1554→ {/* Completed */}
+  1555→ {completedTasks.length > 0 && (
+  1556→ <div>
+  1557→ <h2 className="text-lg font-semibold mb-3 flex items-center gap-2"><CheckCircle2 size={18} className="text-emerald-500" /> Completed ({completedTasks.length})</h2>
+  1558→ <div className="space-y-2">
+  1559→ {completedTasks.slice(0, 10).map(t => <TaskCard key={t.id} task={t} onSelect={id => setSelectedTaskId(id)} />)}
+  1560→ </div>
+  1561→ </div>
+  1562→ )}
+  1563→
+  1564→ {myTasks.length === 0 && (
+  1565→ <Card className="border-dashed"><CardContent className="p-12 text-center text-muted-foreground"><ListTodo size={40} className="mx-auto mb-3 opacity-30" /><p>No tasks assigned yet. Your manager will assign tasks soon!</p></CardContent></Card>
+  1566→ )}
+  1567→
+  1568→ <ActivityFeed activities={activities.filter(a => a.userId === currentUser.id || a.taskId && myTasks.some(t => t.id === a.taskId))} />
+  1569→ </div>
+  1570→ )
+  1571→}
+  1572→
+  1573→// ===================== GOALS VIEW =====================
+  1574→function GoalsView() {
+  1575→ const { goals, tasks, currentUser, selectedGoalId, setSelectedGoalId, addTask, addActivity, updateGoal, removeGoal } = useAppStore()
+  1576→ const [showTaskForm, setShowTaskForm] = useState(false)
+  1577→ const [showGoalForm, setShowGoalForm] = useState(false)
+  1578→ const isManager = currentUser?.role === 'MANAGER'
+  1579→
+  1580→ const activeGoal = selectedGoalId ? goals.find(g => g.id === selectedGoalId) : goals.find(g => g.status === 'ACTIVE')
+  1581→ const goalTasks = activeGoal ? tasks.filter(t => t.goalId === activeGoal.id) : []
+  1582→
+  1583→ const sortedTasks = [...goalTasks].sort((a, b) => {
+  1584→ const pOrder: Record<string, number> = { URGENT: 0, HIGH: 1, MEDIUM: 2, LOW: 3 }
+  1585→ if (pOrder[a.priority] !== pOrder[b.priority]) return pOrder[a.priority] - pOrder[b.priority]
+  1586→ return new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
+  1587→ })
+  1588→
+  1589→ return (
+  1590→ <div className="space-y-6">
+  1591→ <div className="flex items-center justify-between">
+  1592→ <div>
+  1593→ <h1 className="text-2xl font-bold">Goals & Tasks</h1>
+  1594→ <p className="text-sm text-muted-foreground">Manage goals and allocate tasks to your team</p>
+  1595→ </div>
+  1596→ {isManager && (
+  1597→ <div className="flex gap-2">
+  1598→ <Dialog open={showGoalForm} onOpenChange={setShowGoalForm}>
+  1599→ <DialogTrigger asChild><Button variant="outline" className="gap-2"><Plus size={14} /> New Goal</Button></DialogTrigger>
+  1600→ <DialogContent><DialogHeader><DialogTitle>Create Goal</DialogTitle></DialogHeader><GoalForm onClose={() => setShowGoalForm(false)} /></DialogContent>
+  1601→ </Dialog>
+  1602→ </div>
+  1603→ )}
+  1604→ </div>
+  1605→
+  1606→ <div className="flex flex-col lg:flex-row gap-6">
+  1607→ {/* Goals List */}
+  1608→ <div className="lg:w-72 flex-shrink-0">
+  1609→ <Card>
+  1610→ <CardHeader className="pb-2"><CardTitle className="text-sm">Goals</CardTitle></CardHeader>
+  1611→ <CardContent>
+  1612→ <ScrollArea className="max-h-[60vh]">
+  1613→ <div className="space-y-1">
+  1614→ {goals.map(g => (
+  1615→ <button key={g.id} onClick={() => setSelectedGoalId(g.id)} className={`w-full text-left p-2.5 rounded-lg text-sm transition-colors ${selectedGoalId === g.id ? 'bg-primary text-primary-foreground' : 'hover:bg-muted'}`}>
+  1616→ <div className="font-medium truncate">{g.title}</div>
+  1617→ <div className={`text-[10px] mt-0.5 ${selectedGoalId === g.id ? 'text-primary-foreground/70' : 'text-muted-foreground'}`}>
+  1618→ {g.tasks?.length || tasks.filter(t => t.goalId === g.id).length} tasks · {calcGoalProgress(tasks.filter(t => t.goalId === g.id))}%
+  1619→ </div>
+  1620→ </button>
+  1621→ ))}
+  1622→ {goals.length === 0 && <p className="text-xs text-muted-foreground text-center py-4">No goals yet</p>}
+  1623→ </div>
+  1624→ </ScrollArea>
+  1625→ </CardContent>
+  1626→ </Card>
+  1627→ </div>
+  1628→
+  1629→ {/* Task List for Selected Goal */}
+  1630→ <div className="flex-1 min-w-0">
+  1631→ {activeGoal ? (
+  1632→ <>
+  1633→ <div className="flex items-center justify-between mb-4">
+  1634→ <div>
+  1635→ <h2 className="text-lg font-semibold">{activeGoal.title}</h2>
+  1636→ <p className="text-sm text-muted-foreground">{activeGoal.timeframe} · {calcGoalProgress(goalTasks)}% complete</p>
+  1637→ </div>
+  1638→ <div className="flex items-center gap-2">
+  1639→ {isManager && activeGoal.status === 'ACTIVE' && (
+  1640→ <Dialog open={showTaskForm} onOpenChange={setShowTaskForm}>
+  1641→ <DialogTrigger asChild><Button size="sm" className="gap-2"><Plus size={14} /> Add Task</Button></DialogTrigger>
+  1642→ <DialogContent><DialogHeader><DialogTitle>Create Task for {activeGoal.title}</DialogTitle></DialogHeader><TaskForm goalId={activeGoal.id} onClose={() => setShowTaskForm(false)} /></DialogContent>
+  1643→ </Dialog>
+  1644→ )}
+  1645→ {isManager && activeGoal.status === 'ACTIVE' && goalTasks.length > 0 && calcGoalProgress(goalTasks) === 100 && (
+  1646→ <Button size="sm" variant="outline" className="gap-2 bg-emerald-50 text-emerald-700 border-emerald-200" onClick={async () => {
+  1647→ await API.put(`/api/goals/${activeGoal.id}`, { status: 'COMPLETED' })
+  1648→ updateGoal(activeGoal.id, { ...activeGoal, status: 'COMPLETED' })
+  1649→ toast.success('Goal completed! 🎉')
+  1650→ }}><CheckCircle2 size={14} /> Complete Goal</Button>
+  1651→ )}
+  1652→ </div>
+  1653→ </div>
+  1654→ <Progress value={calcGoalProgress(goalTasks)} className="h-3 mb-4" />
+  1655→ {sortedTasks.length > 0 ? (
+  1656→ <div className="space-y-2">
+  1657→ {sortedTasks.map(t => <TaskCard key={t.id} task={t} onSelect={id => useAppStore.getState().setSelectedTaskId(id)} />)}
+  1658→ </div>
+  1659→ ) : (
+  1660→ <Card className="border-dashed"><CardContent className="p-8 text-center text-muted-foreground"><ListTodo size={32} className="mx-auto mb-2 opacity-30" /><p>{isManager ? 'No tasks yet. Add the first task!' : 'No tasks assigned yet.'}</p></CardContent></Card>
+  1661→ )}
+  1662→ </>
+  1663→ ) : (
+  1664→ <Card className="border-dashed"><CardContent className="p-12 text-center text-muted-foreground"><Target size={40} className="mx-auto mb-3 opacity-30" /><p>Select a goal or create a new one</p></CardContent></Card>
+  1665→ )}
+  1666→ </div>
+  1667→ </div>
+  1668→ </div>
+  1669→ )
+  1670→}
+  1671→
+  1672→// ===================== ALL TASKS VIEW =====================
+  1673→function AllTasksView() {
+  1674→ const { tasks, currentUser, taskFilters, selectedTaskId, setSelectedTaskId } = useAppStore()
+  1675→ const isManager = currentUser?.role === 'MANAGER'
+  1676→
+  1677→ const filtered = tasks.filter(t => {
+  1678→ if (!isManager && t.assigneeId !== currentUser?.id) return false
+  1679→ if (taskFilters.status && t.status !== taskFilters.status) return false
+  1680→ if (taskFilters.priority && t.priority !== taskFilters.priority) return false
+  1681→ if (taskFilters.assigneeId && t.assigneeId !== taskFilters.assigneeId) return false
+  1682→ if (taskFilters.categoryId && t.categoryId !== taskFilters.categoryId) return false
+  1683→ if (taskFilters.search && !t.title.toLowerCase().includes(taskFilters.search.toLowerCase())) return false
+  1684→ return true
+  1685→ }).sort((a, b) => {
+  1686→ const pOrder: Record<string, number> = { URGENT: 0, HIGH: 1, MEDIUM: 2, LOW: 3 }
+  1687→ if (pOrder[a.priority] !== pOrder[b.priority]) return pOrder[a.priority] - pOrder[b.priority]
+  1688→ if (a.deadline && b.deadline) return new Date(a.deadline).getTime() - new Date(b.deadline).getTime()
+  1689→ return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+  1690→ })
+  1691→
+  1692→ const todo = filtered.filter(t => t.status === 'TODO')
+  1693→ const inProgress = filtered.filter(t => t.status === 'IN_PROGRESS')
+  1694→ const completed = filtered.filter(t => t.status === 'COMPLETED')
+  1695→
+  1696→ return (
+  1697→ <div className="space-y-6">
+  1698→ <div className="flex items-center justify-between">
+  1699→ <div>
+  1700→ <h1 className="text-2xl font-bold">All Tasks</h1>
+  1701→ <p className="text-sm text-muted-foreground">{filtered.length} tasks total</p>
+  1702→ </div>
+  1703→ </div>
+  1704→
+  1705→ <TaskFilterBar />
+  1706→
+  1707→ <div className="grid grid-cols-3 gap-3 text-center">
+  1708→ <Card className="cursor-pointer hover:shadow-md transition-shadow" onClick={() => useAppStore.getState().setTaskFilter('status', 'TODO')}>
+  1709→ <CardContent className="p-3"><p className="text-xl font-bold text-slate-500">{todo.length}</p><p className="text-xs text-muted-foreground">To-Do</p></CardContent>
+  1710→ </Card>
+  1711→ <Card className="cursor-pointer hover:shadow-md transition-shadow" onClick={() => useAppStore.getState().setTaskFilter('status', 'IN_PROGRESS')}>
+  1712→ <CardContent className="p-3"><p className="text-xl font-bold text-blue-500">{inProgress.length}</p><p className="text-xs text-muted-foreground">In Progress</p></CardContent>
+  1713→ </Card>
+  1714→ <Card className="cursor-pointer hover:shadow-md transition-shadow" onClick={() => useAppStore.getState().setTaskFilter('status', 'COMPLETED')}>
+  1715→ <CardContent className="p-3"><p className="text-xl font-bold text-emerald-500">{completed.length}</p><p className="text-xs text-muted-foreground">Completed</p></CardContent>
+  1716→ </Card>
+  1717→ </div>
+  1718→
+  1719→ <div className="space-y-2">
+  1720→ {filtered.length > 0 ? filtered.map(t => (
+  1721→ <TaskCard key={t.id} task={t} onSelect={id => setSelectedTaskId(id)} />
+  1722→ )) : (
+  1723→ <Card className="border-dashed"><CardContent className="p-8 text-center text-muted-foreground"><p>No tasks match your filters</p></CardContent></Card>
+  1724→ )}
+  1725→ </div>
+  1726→ </div>
+  1727→ )
+  1728→}
+  1729→
+  1730→// ===================== TEAM VIEW =====================
+  1731→function TeamView() {
+  1732→ const { users, tasks, currentUser } = useAppStore()
+  1733→ const isManager = currentUser?.role === 'MANAGER'
+  1734→ const visibleUsers = isManager ? users : [currentUser!].filter(Boolean)
+  1735→ const memberProgress = visibleUsers.map(u => getMemberProgress(tasks, u))
+  1736→
+  1737→ return (
+  1738→ <div className="space-y-6">
+  1739→ <div>
+  1740→ <h1 className="text-2xl font-bold">Team Overview</h1>
+  1741→ <p className="text-sm text-muted-foreground">Individual performance and progress</p>
+  1742→ </div>
+  1743→
+  1744→ <Leaderboard tasks={tasks} users={visibleUsers} />
+  1745→
+  1746→ <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+  1747→ {memberProgress.map(m => <MemberProgressCard key={m.userId} member={m} />)}
+  1748→ </div>
+  1749→ </div>
+  1750→ )
+  1751→}
+  1752→
+  1753→// ===================== ANALYTICS VIEW =====================
+  1754→function AnalyticsView() {
+  1755→ const { goals, tasks, users } = useAppStore()
+  1756→ const stats = getDashboardStats(goals, tasks)
+  1757→
+  1758→ return (
+  1759→ <div className="space-y-6">
+  1760→ <div className="flex items-center justify-between">
+  1761→ <div>
+  1762→ <h1 className="text-2xl font-bold">Analytics</h1>
+  1763→ <p className="text-sm text-muted-foreground">Performance metrics and reports</p>
+  1764→ </div>
+  1765→ <ReportDialog />
+  1766→ </div>
+  1767→
+  1768→ <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+  1769→ <StatCard label="Total Goals" value={stats.totalGoals} />
+  1770→ <StatCard label="Active Goals" value={stats.activeGoals} />
+  1771→ <StatCard label="Completed Goals" value={stats.completedGoals} />
+  1772→ <StatCard label="Overall Progress" value={`${stats.overallProgress}%`} />
+  1773→ </div>
+  1774→
+  1775→ <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+  1776→ <StatCard label="Total Tasks" value={stats.totalTasks} />
+  1777→ <StatCard label="Completed Tasks" value={stats.completedTasks} />
+  1778→ <StatCard label="In Progress" value={stats.inProgressTasks} />
+  1779→ <StatCard label="Overdue" value={stats.overdueTasks} />
+  1780→ </div>
+  1781→
+  1782→ <GanttView tasks={tasks} />
+  1783→
+  1784→ <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+  1785→ {users.map(u => <MemberProgressCard key={u.id} member={getMemberProgress(tasks, u)} />)}
+  1786→ </div>
+  1787→ </div>
+  1788→ )
+  1789→}
+  1790→
+  1791→// ===================== ACTIVITY VIEW =====================
+  1792→function ActivityView() {
+  1793→ const { activities } = useAppStore()
+  1794→ return (
+  1795→ <div className="space-y-6">
+  1796→ <div><h1 className="text-2xl font-bold">Activity Log</h1><p className="text-sm text-muted-foreground">See what everyone has been working on</p></div>
+  1797→ <ActivityFeed activities={activities} />
+  1798→ </div>
+  1799→ )
+  1800→}
+  1801→
+  1802→// ===================== NOTICE VIEW =====================
+  1803→function NoticeForm({ onClose }: { onClose: () => void }) {
+  1804→ const { currentUser, setNotices, notices } = useAppStore()
+  1805→ const [title, setTitle] = useState('')
+  1806→ const [content, setContent] = useState('')
+  1807→ const [priority, setPriority] = useState<NoticePriority>('normal')
+  1808→ const [loading, setLoading] = useState(false)
+  1809→
+  1810→ const handleSubmit = async (e: React.FormEvent) => {
+  1811→  e.preventDefault()
+  1812→  if (!title.trim() || !content.trim() || !currentUser) return
+  1813→  setLoading(true)
+  1814→  try {
+  1815→   const n = await API.post('/api/notices', { title, content, priority, createdBy: currentUser.id })
+  1816→   setNotices([n, ...notices])
+  1817→   toast.success('Notice published!')
+  1818→   onClose()
+  1819→  } catch { toast.error('Failed to create notice') }
+  1820→  setLoading(false)
+  1821→ }
+  1822→
+  1823→ return (
+  1824→  <form onSubmit={handleSubmit} className="space-y-4">
+  1825→   <div className="space-y-2">
+  1826→    <Label>Notice Title</Label>
+  1827→    <Input placeholder="e.g., Holiday Schedule Update" value={title} onChange={e => setTitle(e.target.value)} required />
+  1828→   </div>
+  1829→   <div className="space-y-2">
+  1830→    <Label>Content</Label>
+  1831→    <Textarea placeholder="Write the notice details..." value={content} onChange={e => setContent(e.target.value)} rows={4} required />
+  1832→   </div>
+  1833→   <div className="space-y-2">
+  1834→    <Label>Priority</Label>
+  1835→    <Select value={priority} onValueChange={v => setPriority(v as NoticePriority)}>
+  1836→     <SelectTrigger><SelectValue /></SelectTrigger>
+  1837→     <SelectContent>
+  1838→      {Object.entries(NOTICE_PRIORITY_CONFIG).map(([k, v]) => (
+  1839→       <SelectItem key={k} value={k}>{v.emoji} {v.label}</SelectItem>
+  1840→      ))}
+  1841→     </SelectContent>
+  1842→    </Select>
+  1843→   </div>
+  1844→   <div className="flex gap-2 justify-end">
+  1845→    <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
+  1846→    <Button type="submit" disabled={loading || !title.trim() || !content.trim()}>{loading ? 'Publishing...' : 'Publish Notice'}</Button>
+  1847→   </div>
+  1848→  </form>
+  1849→ )
+  1850→}
+  1851→
+  1852→function NoticesView() {
+  1853→ const { notices, setNotices, currentUser } = useAppStore()
+  1854→ const [showForm, setShowForm] = useState(false)
+  1855→ const isManager = currentUser?.role === 'MANAGER' || currentUser?.role === 'OPERATIONS_LEAD'
+  1856→
+  1857→ const handleDelete = async (id: string) => {
+  1858→  try {
+  1859→   await API.del(`/api/notices/${id}`)
+  1860→   setNotices(notices.filter(n => n.id !== id))
+  1861→   toast.success('Notice deleted')
+  1862→  } catch { toast.error('Failed to delete') }
+  1863→ }
+  1864→
+  1865→ return (
+  1866→  <div className="space-y-6">
+  1867→   <div className="flex items-center justify-between">
+  1868→    <div>
+  1869→     <h1 className="text-2xl font-bold flex items-center gap-2"><MegaphoneIcon size={24} className="text-orange-500" /> Notice Board</h1>
+  1870→     <p className="text-sm text-muted-foreground">Important announcements and updates for the team</p>
+  1871→    </div>
+  1872→    {isManager && (
+  1873→     <Dialog open={showForm} onOpenChange={setShowForm}>
+  1874→      <DialogTrigger asChild><Button className="gap-2"><Plus size={16} /> New Notice</Button></DialogTrigger>
+  1875→      <DialogContent><DialogHeader><DialogTitle>Publish New Notice</DialogTitle><DialogDescription>Create an announcement for the team</DialogDescription></DialogHeader><NoticeForm onClose={() => setShowForm(false)} /></DialogContent>
+  1876→     </Dialog>
+  1877→    )}
+  1878→   </div>
+  1879→
+  1880→   {notices.length === 0 ? (
+  1881→    <Card className="border-dashed"><CardContent className="p-12 text-center text-muted-foreground"><MegaphoneIcon size={40} className="mx-auto mb-3 opacity-30" /><p>No notices yet. {isManager ? 'Create the first notice!' : 'Your manager will post notices here.'}</p></CardContent></Card>
+  1882→   ) : (
+  1883→    <div className="space-y-3">
+  1884→     {notices.map(notice => {
+  1885→      const cfg = NOTICE_PRIORITY_CONFIG[notice.priority]
+  1886→      return (
+  1887→       <Card key={notice.id} className={`border-l-4 ${cfg.bg.split(' ').slice(0, 1)[0]} border-l-4`} style={{ borderLeftColor: notice.priority === 'urgent' ? '#ef4444' : notice.priority === 'high' ? '#f97316' : notice.priority === 'normal' ? '#3b82f6' : '#22c55e' }}>
+  1888→        <CardHeader className="pb-2">
+  1889→         <div className="flex items-start justify-between gap-2">
+  1890→          <div className="flex-1">
+  1891→           <CardTitle className="text-base flex items-center gap-2">{notice.title}<Badge variant="secondary" className={`text-[10px] ${cfg.color} ${cfg.bg}`}>{cfg.emoji} {cfg.label}</Badge></CardTitle>
+  1892→           <CardDescription className="text-xs mt-1">By {notice.creator?.name || 'Unknown'} · {formatDistanceToNow(new Date(notice.createdAt), { addSuffix: true })}</CardDescription>
+  1893→          </div>
+  1894→          {isManager && (
+  1895→           <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-red-500" onClick={() => handleDelete(notice.id)}><Trash2 size={14} /></Button>
+  1896→          )}
+  1897→         </div>
+  1898→        </CardHeader>
+  1899→        <CardContent>
+  1900→         <p className="text-sm whitespace-pre-wrap">{notice.content}</p>
+  1901→        </CardContent>
+  1902→       </Card>
+  1903→      )
+  1904→     })}
+  1905→    </div>
+  1906→   )}
+  1907→  </div>
+  1908→ )
+  1909→}
+  1910→
+  1911→// ===================== MEETINGS VIEW =====================
+  1912→function SimpleMeetingForm({ onClose, onCreated }: { onClose: () => void; onCreated: (m: any) => void }) {
+  1913→ const { currentUser, setMeetings, meetings } = useAppStore()
+  1914→ const [agenda, setAgenda] = useState('')
+  1915→ const [loading, setLoading] = useState(false)
+  1916→
+  1917→ const handleSubmit = async (e: React.FormEvent) => {
+  1918→  e.preventDefault()
+  1919→  if (!agenda.trim() || !currentUser) return
+  1920→  setLoading(true)
+  1921→  try {
+  1922→   const meetingNum = meetings.length + 1
+  1923→   const m = await API.post('/api/meetings', {
+  1924→    title: `Meeting ${meetingNum}`,
+  1925→    agenda: agenda.trim(),
+  1926→    date: new Date().toISOString().split('T')[0],
+  1927→    time: new Date().toTimeString().slice(0, 5),
+  1928→    attendeeIds: [],
+  1929→    createdBy: currentUser.id,
+  1930→    status: 'completed'
+  1931→   })
+  1932→   setMeetings([m, ...meetings])
+  1933→   onCreated(m)
+  1934→   toast.success(`Meeting ${meetingNum} created!`)
+  1935→   onClose()
+  1936→  } catch { toast.error('Failed to create meeting') }
+  1937→  setLoading(false)
+  1938→ }
+  1939→
+  1940→ return (
+  1941→  <form onSubmit={handleSubmit} className="space-y-4">
+  1942→   <div className="space-y-2">
+  1943→    <Label>Meeting Agenda</Label>
+  1944→    <Textarea placeholder="Aaj ki meeting mein kya discuss karna hai..." value={agenda} onChange={e => setAgenda(e.target.value)} rows={4} required />
+  1945→   </div>
+  1946→   <div className="flex gap-2 justify-end">
+  1947→    <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
+  1948→    <Button type="submit" disabled={loading || !agenda.trim()}>{loading ? 'Creating...' : 'Add Meeting'}</Button>
+  1949→   </div>
+  1950→  </form>
+  1951→ )
+  1952→}
+  1953→
+  1954→function MeetingsView() {
+  1955→ const { meetings, setMeetings, currentUser, users } = useAppStore()
+  1956→ const [showForm, setShowForm] = useState(false)
+  1957→ const [editConclusion, setEditConclusion] = useState<Record<string, string>>({})
+  1958→ const [savingConclusion, setSavingConclusion] = useState<Record<string, boolean>>({})
+  1959→
+  1960→ // Sort by creation time, newest last (so Meeting 1 is oldest)
+  1961→ const sortedMeetings = [...meetings].sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime())
+  1962→
+  1963→ const handleSaveConclusion = async (meetingId: string) => {
+  1964→  const text = editConclusion[meetingId]
+  1965→  if (!text?.trim()) return
+  1966→  setSavingConclusion(prev => ({ ...prev, [meetingId]: true }))
+  1967→  try {
+  1968→   await API.post(`/api/meetings/${meetingId}/conclusion`, { individualConclusions: [], customConclusion: text.trim() })
+  1969→   const newMeetings = meetings.map(m => m.id === meetingId ? { ...m, conclusion: { finalConclusion: text.trim(), isAIGenerated: false } as any } : m)
+  1970→   setMeetings(newMeetings as any)
+  1971→   setEditConclusion(prev => { const n = { ...prev }; delete n[meetingId]; return n })
+  1972→   toast.success('Conclusion saved!')
+  1973→  } catch { toast.error('Failed to save conclusion') }
+  1974→  setSavingConclusion(prev => ({ ...prev, [meetingId]: false }))
+  1975→ }
+  1976→
+  1977→ return (
+  1978→  <div className="space-y-6">
+  1979→   <div className="flex items-center justify-between">
+  1980→    <div>
+  1981→     <h1 className="text-2xl font-bold flex items-center gap-2"><Video size={24} className="text-blue-500" /> Meetings</h1>
+  1982→     <p className="text-sm text-muted-foreground">Track agendas and conclusions for each meeting</p>
+  1983→    </div>
+  1984→    {currentUser && (
+  1985→     <Dialog open={showForm} onOpenChange={setShowForm}>
+  1986→      <DialogTrigger asChild><Button className="gap-2"><Plus size={16} /> Add Meeting</Button></DialogTrigger>
+  1987→      <DialogContent className="max-w-lg"><DialogHeader><DialogTitle>Add New Meeting</DialogTitle><DialogDescription>Enter the meeting agenda</DialogDescription></DialogHeader><SimpleMeetingForm onClose={() => setShowForm(false)} onCreated={() => {}} /></DialogContent>
+  1988→     </Dialog>
+  1989→    )}
+  1990→   </div>
+  1991→
+  1992→   {/* Stats */}
+  1993→   <div className="grid grid-cols-3 gap-3">
+  1994→    <Card><CardContent className="p-3"><p className="text-xl font-bold text-blue-500">{meetings.length}</p><p className="text-xs text-muted-foreground">Total Meetings</p></CardContent></Card>
+  1995→    <Card><CardContent className="p-3"><p className="text-xl font-bold text-emerald-500">{meetings.filter(m => m.conclusion?.finalConclusion).length}</p><p className="text-xs text-muted-foreground">With Conclusion</p></CardContent></Card>
+  1996→    <Card><CardContent className="p-3"><p className="text-xl font-bold text-orange-500">{meetings.filter(m => !m.conclusion?.finalConclusion).length}</p><p className="text-xs text-muted-foreground">Pending Conclusion</p></CardContent></Card>
+  1997→   </div>
+  1998→
+  1999→   {/* Meeting List */}
+  2000→   {sortedMeetings.length === 0 ? (
+
+[showing lines 1-2000 of 2173; use offset=2001 with limit to continue reading]
