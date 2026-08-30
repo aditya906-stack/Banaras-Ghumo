@@ -1,0 +1,217 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+model User {
+  id              String   @id @default(cuid())
+  name            String
+  email           String   @unique
+  role            String   @default("MEMBER")
+  avatar          String   @default("")
+  password        String   @default("")
+  streak          Int      @default(0)
+  lastCompletedAt DateTime?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  assignedTasks     Task[]          @relation("TaskAssignee")
+  createdGoals      Goal[]          @relation("GoalCreator")
+  createdTasks      Task[]          @relation("TaskCreator")
+  comments          Comment[]
+  notifications     Notification[]
+  activities        ActivityLog[]
+  uploadedAttachments Attachment[]   @relation("AttachmentUploader")
+  createdNotices    Notice[]        @relation("NoticeCreator")
+  createdMeetings   Meeting[]        @relation("MeetingCreator")
+  meetingAttendances MeetingAttendee[]
+}
+
+model Goal {
+  id          String    @id @default(cuid())
+  title       String
+  description String?
+  timeframe   String    @default("WEEKLY")
+  startDate   DateTime  @default(now())
+  endDate     DateTime?
+  status      String    @default("ACTIVE")
+  createdById String
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  creator    User          @relation("GoalCreator", fields: [createdById], references: [id])
+  tasks      Task[]
+  activities ActivityLog[]
+}
+
+model Task {
+  id               String    @id @default(cuid())
+  title            String
+  description      String?
+  priority         String    @default("MEDIUM")
+  status           String    @default("TODO")
+  weightage        Int       @default(1)
+  deadline         DateTime?
+  startedAt        DateTime?
+  completedAt      DateTime?
+  isRecurring      Boolean   @default(false)
+  recurringParentId String?
+  recurringInterval String?
+  goalId           String
+  assigneeId       String
+  categoryId       String?
+  createdById      String
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  goal            Goal          @relation(fields: [goalId], references: [id])
+  assignee        User          @relation("TaskAssignee", fields: [assigneeId], references: [id])
+  creator         User          @relation("TaskCreator", fields: [createdById], references: [id])
+  category        Category?     @relation(fields: [categoryId], references: [id])
+  comments        Comment[]
+  attachments     Attachment[]
+  checklists      TaskChecklist[]
+  activities      ActivityLog[]
+  notifications   Notification[]
+}
+
+model Category {
+  id    String @id @default(cuid())
+  name  String
+  color String @default("#6b7280")
+
+  tasks Task[]
+}
+
+model Comment {
+  id        String   @id @default(cuid())
+  content   String
+  taskId    String
+  userId    String
+  createdAt DateTime @default(now())
+
+  task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id])
+}
+
+model Attachment {
+  id         String   @id @default(cuid())
+  fileName   String
+  fileData   String
+  fileType   String   @default("image")
+  taskId     String
+  uploadedBy String
+  createdAt  DateTime  @default(now())
+
+  task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  user User @relation("AttachmentUploader", fields: [uploadedBy], references: [id])
+}
+
+model ActivityLog {
+  id          String   @id @default(cuid())
+  action      String
+  description String
+  userId      String
+  goalId      String?
+  taskId      String?
+  createdAt   DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id])
+  goal Goal? @relation(fields: [goalId], references: [id])
+  task Task? @relation(fields: [taskId], references: [id])
+}
+
+model Notification {
+  id        String   @id @default(cuid())
+  message   String
+  ntype     String   @default("INFO")
+  userId    String
+  taskId    String?
+  isRead    Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id])
+  task Task? @relation(fields: [taskId], references: [id])
+}
+
+model TaskChecklist {
+  id          String   @id @default(cuid())
+  title       String
+  isCompleted Boolean  @default(false)
+  taskId      String
+  createdAt   DateTime @default(now())
+
+  task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+}
+
+model GoalTemplate {
+  id          String   @id @default(cuid())
+  name        String
+  description String?
+  tasksJson   String
+  createdAt   DateTime @default(now())
+}
+
+// ============ NEW: Notice Board ============
+model Notice {
+  id        String   @id @default(cuid())
+  title     String
+  content   String
+  priority  String   @default("normal") // low, normal, high, urgent
+  isActive  Boolean  @default(true)
+  createdBy String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  creator User? @relation("NoticeCreator", fields: [createdBy], references: [id], onDelete: SetNull)
+}
+
+// ============ NEW: Meetings ============
+model Meeting {
+  id          String   @id @default(cuid())
+  title       String
+  description String?
+  date        String
+  time        String
+  location    String?
+  agenda      String?
+  status      String   @default("scheduled") // scheduled, in_progress, completed, cancelled
+  createdBy   String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  creator     User?             @relation("MeetingCreator", fields: [createdBy], references: [id], onDelete: SetNull)
+  attendees   MeetingAttendee[]
+  conclusion  MeetingConclusion?
+}
+
+model MeetingAttendee {
+  id                  String   @id @default(cuid())
+  meetingId           String
+  userId              String
+  status              String   @default("pending") // pending, in, out
+  individualConclusion String?
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  meeting Meeting @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([meetingId, userId])
+}
+
+model MeetingConclusion {
+  id              String   @id @default(cuid())
+  meetingId       String   @unique
+  finalConclusion  String
+  isAIGenerated   Boolean  @default(false)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  meeting Meeting @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+}
